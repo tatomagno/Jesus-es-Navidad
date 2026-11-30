@@ -76,6 +76,16 @@
   const btnPrefCancel = document.getElementById("btn-pref-cancel");
   const btnPrefSave = document.getElementById("btn-pref-save");
 
+  // Modal de Tarjeta Bloqueada (cuando alguien ya completó sus preferencias)
+  const lockedPrefModal = document.getElementById("locked-pref-modal");
+  const lockedPrefName = document.getElementById("locked-pref-name");
+  const lockedPrefName2 = document.getElementById("locked-pref-name-2");
+  const lockedPrefPinBox = document.getElementById("locked-pref-pin-box");
+  const lockedPrefPinInput = document.getElementById("locked-pref-pin-input");
+  const lockedPrefPinError = document.getElementById("locked-pref-pin-error");
+  const btnLockedPrefClose = document.getElementById("btn-locked-pref-close");
+  const btnLockedPrefUnlock = document.getElementById("btn-locked-pref-unlock");
+
   // Etapa 3
   const guestsResultGrid = document.getElementById("guests-result-grid");
   const btnWaResultsGroup = document.getElementById("btn-wa-results-group");
@@ -608,30 +618,95 @@
 
       const badge = document.createElement("span");
       badge.className = "guest-pref-badge";
-      badge.textContent = g.done ? "✅ ¡Ya completó!" : "✍️ Tocá para completar";
+      badge.textContent = g.done ? "🔒 ✅ ¡Ya completó!" : "✍️ Tocá para completar";
 
       btn.appendChild(avatar);
       btn.appendChild(name);
       btn.appendChild(badge);
 
-      btn.addEventListener("click", () => openGuestPreferenceModal(idx));
+      btn.addEventListener("click", () => handleGuestCardClickStep2(idx));
       guestsPrefGrid.appendChild(btn);
     });
   }
 
-  function openGuestPreferenceModal(idx) {
+  function handleGuestCardClickStep2(idx) {
+    const g = roomState.guests[idx];
+    if (!g) return;
+
+    // Si esta persona YA completó sus preferencias, NUNCA mostramos sus datos a simple vista
+    if (g.done) {
+      activeGuestIndexForPref = idx;
+      lockedPrefName.textContent = g.name;
+      if (lockedPrefName2) lockedPrefName2.textContent = g.name;
+      lockedPrefPinError.classList.add("hidden");
+      lockedPrefPinInput.value = "";
+
+      if (g.pin) {
+        lockedPrefPinBox.classList.remove("hidden");
+        btnLockedPrefUnlock.classList.remove("hidden");
+        setTimeout(() => lockedPrefPinInput.focus(), 80);
+      } else {
+        // Si había completado antes sin poner clave, queda cerrada del todo para que nadie espíe ni modifique
+        lockedPrefPinBox.classList.add("hidden");
+        btnLockedPrefUnlock.classList.add("hidden");
+      }
+
+      lockedPrefModal.classList.remove("hidden");
+      return;
+    }
+
+    // Si todavía NO completó (g.done === false), abrimos el formulario limpio para que cargue lo suyo
+    openGuestPreferenceModal(idx, false);
+  }
+
+  function openGuestPreferenceModal(idx, isUnlockedOwner) {
     const g = roomState.guests[idx];
     if (!g) return;
     activeGuestIndexForPref = idx;
 
     prefModalName.textContent = g.name;
-    prefModalSizes.value = g.sizes || "";
-    prefModalWishes.value = g.wishes || "";
-    prefModalPin.value = g.pin || "";
+    prefModalSizes.value = isUnlockedOwner ? g.sizes || "" : "";
+    prefModalWishes.value = isUnlockedOwner ? g.wishes || "" : "";
+    prefModalPin.value = isUnlockedOwner ? g.pin || "" : "";
     prefModalError.classList.add("hidden");
 
     prefModal.classList.remove("hidden");
     setTimeout(() => prefModalSizes.focus(), 80);
+  }
+
+  if (btnLockedPrefClose) {
+    btnLockedPrefClose.addEventListener("click", () => {
+      lockedPrefModal.classList.add("hidden");
+      activeGuestIndexForPref = -1;
+    });
+  }
+
+  function tryUnlockOwnPreferences() {
+    if (activeGuestIndexForPref < 0) return;
+    const g = roomState.guests[activeGuestIndexForPref];
+    if (!g || !g.pin) return;
+
+    const typed = cleanText(lockedPrefPinInput.value);
+    if (!typed || typed.toLowerCase() !== g.pin.toLowerCase()) {
+      lockedPrefPinError.classList.remove("hidden");
+      return;
+    }
+
+    const idx = activeGuestIndexForPref;
+    lockedPrefModal.classList.add("hidden");
+    openGuestPreferenceModal(idx, true);
+  }
+
+  if (btnLockedPrefUnlock) {
+    btnLockedPrefUnlock.addEventListener("click", tryUnlockOwnPreferences);
+  }
+  if (lockedPrefPinInput) {
+    lockedPrefPinInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        tryUnlockOwnPreferences();
+      }
+    });
   }
 
   btnPrefCancel.addEventListener("click", () => {
@@ -655,6 +730,14 @@
       return;
     }
 
+    if (!pin) {
+      prefModalError.textContent =
+        "🔐 Por favor inventá una clave corta (ej: 4 números) para cerrar tu tarjeta con candado y que nadie más pueda ver ni modificar lo que pusiste.";
+      prefModalError.classList.remove("hidden");
+      prefModalPin.focus();
+      return;
+    }
+
     g.sizes = sizes || "No especificó talles";
     g.wishes = wishes || "¡Sorpresa libre!";
     g.pin = pin;
@@ -671,7 +754,7 @@
       await sbUpdateGuestPreference(roomState.roomId, g);
     }
 
-    showToast(`✅ ¡Preferencias de ${g.name} guardadas!`);
+    showToast(`🔒 ¡Preferencias de ${g.name} guardadas y cerradas con candado!`);
   });
 
   if (publicUrlInput) {
