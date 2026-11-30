@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Papá Noel Invisible - ¡Navidad es Jesús!</title>
+  <meta name="description" content="Sorteo sorpresa de Papá Noel Invisible. Cada invitado carga sus preferencias y talles, y luego se realiza el sorteo." />
+  <meta property="og:title" content="🎄 Papá Noel Invisible - ¡Navidad es Jesús!" />
+  <meta property="og:description" content="Entrá, tocá tu nombre para cargar tus talles y qué te gustaría de regalo, y descubrí quién te tocó." />
+  <meta property="og:image" content="sorteo navidad.jpeg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@700;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="bg-backdrop" aria-hidden="true"></div>
+  <canvas id="snow-canvas" aria-hidden="true"></canvas>
+  <canvas id="confetti-canvas" aria-hidden="true"></canvas>
+
+  <main class="app-container">
+    <!-- Cabecera con la imagen principal -->
+    <header class="hero-header">
+      <div class="hero-image-wrapper">
+        <div class="halo-glow"></div>
+        <img src="sorteo navidad.jpeg" alt="¡Navidad es Jesús!" class="hero-image" id="hero-img" />
+        <div class="hero-badge">✨ Papá Noel Invisible ✨</div>
+      </div>
+      <h1 class="app-title">¡Navidad es Jesús!</h1>
+      <p class="app-subtitle">Sorteo sorpresa de regalos navideños</p>
+    </header>
+
+    <!-- =========================================================
+         ETAPA 1 (ORGANIZADOR): SOLO CARGAR LOS NOMBRES
+         ========================================================= -->
+    <section id="view-step1-names" class="card-panel">
+      <div class="steps-indicator">
+        <span class="step-pill active">1. Cargar Nombres</span>
+        <span class="step-arrow">→</span>
+        <span class="step-pill">2. Cada uno carga sus gustos</span>
+        <span class="step-arrow">→</span>
+        <span class="step-pill">3. Sorteo</span>
+      </div>
+
+      <div class="panel-header">
+        <h2>🎅 Paso 1: Cargar solo los nombres</h2>
+        <p>Anotá acá únicamente los nombres de los invitados. Después, <strong>cada invitado entrará a su nombre</strong> para escribir sus propios talles y qué quiere de regalo.</p>
+      </div>
+
+      <div class="form-group">
+        <label for="input-guest-name">
+          <span>👤 Nombre del invitado</span>
+          <span id="names-count-badge" class="count-badge">0 anotados</span>
+        </label>
+        <div class="add-name-row">
+          <input type="text" id="input-guest-name" class="text-input" placeholder="Escribí un nombre (ej: Juan) y presioná Enter..." autocomplete="off" />
+          <button type="button" id="btn-add-name" class="btn btn-gold">+ Agregar</button>
+        </div>
+      </div>
+
+      <!-- Chips con los nombres cargados -->
+      <div class="names-chips-box">
+        <p id="empty-names-hint" class="empty-hint">Todavía no agregaste nombres. Cargá al menos 3 invitados para empezar.</p>
+        <ul id="names-chips-ul" class="chips-list"></ul>
+      </div>
+
+      <div id="step1-error" class="alert-error hidden"></div>
+
+      <button type="button" id="btn-start-room" class="btn btn-primary btn-large">
+        🚀 Listo, abrir sala para que cada uno cargue sus preferencias
+      </button>
+    </section>
+
+    <!-- =========================================================
+         ETAPA 2 (INVITADOS): CADA UNO TOCA SU NOMBRE Y CARGA SUS TALLES/PREFERENCIAS
+         ========================================================= -->
+    <section id="view-step2-preferences" class="card-panel hidden">
+      <div class="steps-indicator">
+        <span class="step-pill done">✓ 1. Nombres</span>
+        <span class="step-arrow">→</span>
+        <span class="step-pill active">2. Cargar Preferencias</span>
+        <span class="step-arrow">→</span>
+        <span class="step-pill">3. Sorteo</span>
+      </div>
+
+      <div class="panel-header">
+        <h2>✍️ Paso 2: Tocá tu nombre y cargá tus preferencias</h2>
+        <p>Cada invitado debe tocar su nombre en la lista de abajo para anotar sus talles y qué le gustaría recibir de regalo.</p>
+      </div>
+
+      <!-- Aviso si está abierto como archivo local file:///C:/... -->
+      <div id="local-file-box" class="local-host-alert hidden">
+        <div class="local-host-title">⚠️ ¿Por qué en WhatsApp sale "file:///C:/..." como texto y no como link azul?</div>
+        <p>Porque abriste la app desde una carpeta interna de tu computadora (Disco C:), y los celulares de los demás no pueden entrar a tu disco C:.</p>
+        <p class="mt-1"><strong>Cómo convertirlo en un enlace web clickeable (gratis en 15 segundos):</strong></p>
+        <ol class="local-host-steps">
+          <li>Hacé clic acá para abrir <a href="https://app.netlify.com/drop" target="_blank" rel="noopener">Netlify Drop</a> (o <a href="https://tiiny.host" target="_blank" rel="noopener">Tiiny.host</a>).</li>
+          <li>Arrastrá tu carpeta <strong>sorteo</strong> del Escritorio hacia esa página.</li>
+          <li>Copiá el enlace <code>https://...</code> que te den y abrilo (o pegalo acá abajo):</li>
+        </ol>
+        <input type="url" id="public-url-input" class="text-input mt-1" placeholder="Pegá acá tu dirección https://... (ej: https://mi-sorteo.netlify.app)" />
+      </div>
+
+      <!-- Barra para compartir el link al grupo de WhatsApp -->
+      <div class="share-room-bar">
+        <div class="share-room-text">
+          <strong>📲 Compartir con los invitados:</strong>
+          <span>Mandá este link al grupo para que cada uno entre desde su celular y complete lo suyo.</span>
+        </div>
+        <div class="share-room-btns">
+          <a id="btn-wa-invite-room" href="#" target="_blank" rel="noopener" class="btn btn-whatsapp btn-sm">
+            📲 Mandar al Grupo
+          </a>
+          <button type="button" id="btn-copy-room-link" class="btn btn-secondary btn-sm">
+            📋 Copiar Link
+          </button>
+        </div>
+      </div>
+
+      <!-- Progreso de cuántos ya completaron -->
+      <div class="progress-card">
+        <div class="progress-top">
+          <span id="progress-status-text" class="progress-title">0 de 0 invitados completaron sus preferencias</span>
+          <span id="sync-badge" class="sync-pill">🟢 Sincronizado</span>
+        </div>
+        <div class="progress-bar-track">
+          <div id="progress-bar-fill" class="progress-bar-fill" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <!-- Grilla de invitados: cada uno toca su tarjeta para completar -->
+      <div id="guests-pref-grid" class="guests-pref-grid"></div>
+
+      <div id="step2-error" class="alert-error hidden"></div>
+
+      <!-- Caja de acción para hacer el sorteo cuando terminan -->
+      <div class="draw-trigger-box">
+        <p id="draw-ready-hint" class="draw-hint">
+          Cuando todos hayan completado sus preferencias (con el tilde verde ✅), tocá el botón para hacer el sorteo:
+        </p>
+        <button type="button" id="btn-execute-draw" class="btn btn-primary btn-large">
+          🎁 ¡Hacer el Sorteo Ahora!
+        </button>
+      </div>
+
+      <div class="divider"></div>
+      <div class="footer-actions">
+        <button type="button" id="btn-back-step1" class="btn-link">
+          ← Volver a agregar o quitar nombres
+        </button>
+      </div>
+    </section>
+
+    <!-- =========================================================
+         ETAPA 3 (SORTEO HECHO): CADA UNO TOCA SU NOMBRE Y VE QUIÉN LE TOCÓ + SUS PREFERENCIAS
+         ========================================================= -->
+    <section id="view-step3-draw-done" class="card-panel hidden">
+      <div class="steps-indicator">
+        <span class="step-pill done">✓ 1. Nombres</span>
+        <span class="step-arrow">→</span>
+        <span class="step-pill done">✓ 2. Preferencias</span>
+        <span class="step-arrow">→</span>
+        <span class="step-pill active">3. ¡Sorteo Listo!</span>
+      </div>
+
+      <div class="panel-header">
+        <div class="success-icon">🎉</div>
+        <h2>¡Sorteo Realizado!</h2>
+        <p>Tocá <strong>tu nombre</strong> para abrir tu sobre secreto y descubrir a quién le tenés que regalar junto con la lista de talles y preferencias que esa persona pidió.</p>
+      </div>
+
+      <!-- Grilla para que cada invitado toque su nombre y abra su resultado -->
+      <div id="guests-result-grid" class="participant-grid"></div>
+
+      <!-- Opciones para enviar por WhatsApp -->
+      <div class="share-results-box">
+        <h3>📲 Enviar resultados por WhatsApp</h3>
+        <p class="small-note">Podés mandar el link general al grupo para que cada uno toque su nombre, o mandarle a cada uno su sobre individual:</p>
+        
+        <div class="group-actions-row">
+          <a id="btn-wa-results-group" href="#" target="_blank" rel="noopener" class="btn btn-whatsapp">
+            📲 Avisar y mandar link al Grupo
+          </a>
+          <button type="button" id="btn-copy-results-group" class="btn btn-secondary">
+            📋 Copiar Link
+          </button>
+        </div>
+
+        <button type="button" id="btn-toggle-ind-whatsapp" class="btn-accordion mt-2">
+          <span>📨 O enviarle su sobre por privado a cada invitado</span>
+          <span>▼</span>
+        </button>
+        <ul id="ind-whatsapp-ul" class="results-send-list hidden"></ul>
+      </div>
+
+      <div class="divider"></div>
+      <div class="footer-actions-split">
+        <button type="button" id="btn-back-to-step2" class="btn btn-secondary btn-sm">
+          ← Volver a la vista de preferencias
+        </button>
+        <button type="button" id="btn-reset-everything" class="btn btn-outline-danger btn-sm">
+          🗑️ Empezar un sorteo nuevo
+        </button>
+      </div>
+    </section>
+
+    <!-- =========================================================
+         VISTA 4: SOBRE SECRETO DEL INVITADO (QUIÉN LE TOCÓ + SUS PREFERENCIAS)
+         ========================================================= -->
+    <section id="view-envelope" class="card-panel hidden">
+      <div class="reveal-header">
+        <span class="greeting-pill">Sobre secreto de <strong id="env-giver-name"></strong> ✨</span>
+        <h2>Tu Papá Noel Invisible</h2>
+      </div>
+
+      <!-- Caja de regalo cerrada -->
+      <div id="env-closed-box" class="gift-stage">
+        <p class="stage-instruction">Asegurate de que nadie esté mirando tu pantalla y tocá el regalo para ver quién te tocó:</p>
+        <button type="button" id="btn-open-envelope" class="gift-box-btn">
+          <div class="gift-sparkles">✨ ⭐ ✨</div>
+          <div class="gift-icon-big">🎁</div>
+          <span class="gift-tap-label">¡Tocar para descubrir!</span>
+        </button>
+      </div>
+
+      <!-- Resultado abierto: Nombre + Talles + Preferencias de quien te tocó -->
+      <div id="env-opened-box" class="gift-result-stage hidden">
+        <p class="result-pre">En esta Navidad te tocó hacerle un regalo a:</p>
+
+        <div class="receiver-card">
+          <div class="receiver-stars">🌟 🎄 🌟</div>
+          <div class="receiver-name" id="env-receiver-name">---</div>
+
+          <div class="preferences-sheet">
+            <div class="pref-sheet-header">📋 Lo que pidió <span id="env-pref-owner"></span>:</div>
+            
+            <div class="pref-row">
+              <span class="pref-label">👕👟 Sus Talles:</span>
+              <span class="pref-val" id="env-receiver-sizes">---</span>
+            </div>
+
+            <div class="pref-row">
+              <span class="pref-label">🎁 Qué le gustaría que le regalen:</span>
+              <span class="pref-val" id="env-receiver-wishes">---</span>
+            </div>
+          </div>
+
+          <p class="receiver-blessing">🤫 ¡Guardá el secreto hasta el día de Navidad!</p>
+        </div>
+
+        <div class="reveal-actions">
+          <button type="button" id="btn-download-card" class="btn btn-gold">
+            📥 Guardar esta tarjeta en mi celular
+          </button>
+          <button type="button" id="btn-close-envelope" class="btn btn-secondary">
+            🙈 Ocultar nombre
+          </button>
+        </div>
+
+        <div id="env-back-wrap" class="other-person-link-wrap">
+          <button type="button" id="btn-env-back" class="btn-link">
+            ← Volver a la lista de invitados
+          </button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- =========================================================
+       MODAL PARA QUE CADA INVITADO COMPLETE SUS PROPIAS PREFERENCIAS
+       ========================================================= -->
+  <div id="pref-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-left">
+      <div class="modal-header-center">
+        <div class="modal-icon">✍️</div>
+        <h3>Hola, <span id="pref-modal-name" class="gold-text"></span></h3>
+        <p class="modal-text">Completá tus talles y qué te gustaría recibir. Esta lista le va a llegar en secreto a la persona que salga sorteada para regalarte.</p>
+      </div>
+
+      <div class="form-group">
+        <label for="pref-modal-sizes">👕👟 Tus talles (remera, pantalón, calzado...)</label>
+        <input type="text" id="pref-modal-sizes" class="text-input" placeholder="Ej: Remera L, Pantalón 42, Calzado 41" maxlength="100" />
+      </div>
+
+      <div class="form-group">
+        <label for="pref-modal-wishes">🎁 ¿Qué te gustaría que te regalen? (ideas o gustos)</label>
+        <textarea id="pref-modal-wishes" class="text-input" rows="3" placeholder="Ej: Perfume, auriculares, un libro, chocolates, una camisa..." maxlength="220"></textarea>
+      </div>
+
+      <div class="form-group">
+        <label for="pref-modal-pin">🔐 Creá una clave corta (para abrir tu resultado después)</label>
+        <input type="text" id="pref-modal-pin" class="text-input" placeholder="Ej: 1234 (opcional pero recomendado)" maxlength="12" autocomplete="off" />
+      </div>
+
+      <p id="pref-modal-error" class="pin-error hidden"></p>
+
+      <div class="modal-buttons mt-2">
+        <button type="button" id="btn-pref-cancel" class="btn btn-secondary">Cancelar</button>
+        <button type="button" id="btn-pref-save" class="btn btn-gold">✅ Guardar mis preferencias</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL PARA ABRIR EL RESULTADO DEL SORTEO (CON CLAVE SI CREÓ UNA)
+       ========================================================= -->
+  <div id="unlock-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-icon">🎅</div>
+      <h3>¿Sos <span id="unlock-modal-name" class="gold-text"></span>?</h3>
+      <p id="unlock-modal-desc" class="modal-text">Recordá que el sorteo es secreto. Solo abrí tu propio sobre.</p>
+
+      <div id="unlock-pin-box" class="modal-pin-box hidden">
+        <label for="unlock-pin-input">🔐 Ingresá la clave que pusiste al cargar tus preferencias:</label>
+        <input type="password" id="unlock-pin-input" class="text-input pin-input" placeholder="••••" maxlength="12" autocomplete="off" />
+        <p id="unlock-pin-error" class="pin-error hidden">❌ Clave incorrecta.</p>
+      </div>
+
+      <div class="modal-buttons">
+        <button type="button" id="btn-unlock-cancel" class="btn btn-secondary">Volver</button>
+        <button type="button" id="btn-unlock-confirm" class="btn btn-primary">🎁 Ver quién me tocó</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

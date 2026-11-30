@@ -1,0 +1,1208 @@
+/**
+ * Sorteo Papá Noel Invisible - "¡Navidad es Jesús!"
+ * Preparado para GitHub Pages + Supabase (con fallback automático si aún no se pegaron las credenciales).
+ *
+ * Flujo en 3 etapas:
+ * 1. El organizador carga SOLO los nombres de los invitados (se guardan en Supabase).
+ * 2. Cada invitado entra al link de GitHub Pages, toca su nombre y completa sus talles, preferencias de regalo y su clave.
+ * 3. Cuando todos completaron sus preferencias, se hace el sorteo en Supabase y a cada uno le aparece
+ *    quién le tocó junto con los talles y preferencias que esa persona pidió.
+ */
+
+(function () {
+  "use strict";
+
+  // =========================================================================
+  // CONFIGURACIÓN DE SUPABASE
+  // Pegá acá tu Project URL y tu anon public key de Supabase (o cargalas en pantalla)
+  // =========================================================================
+  const DEFAULT_SUPABASE_URL = ""; // Ej: "https://xyzcompany.supabase.co"
+  const DEFAULT_SUPABASE_ANON_KEY = ""; // Ej: "eyJhbGciOiJIUzI1NiIsInR5cCI6..."
+  const DEFAULT_SALA_ID = "navidad-2026";
+
+  const STORAGE_ROOM_KEY = "sorteo_navidad_room_v4";
+  const STORAGE_SB_URL = "sorteo_sb_url";
+  const STORAGE_SB_KEY = "sorteo_sb_key";
+  const SECRET_KEY = "NavidadEsJesus2026";
+  const AVATARS = ["🎅", "🤶", "🎄", "⛄", "🦌", "🌟", "🔔", "🎁", "🕯️", "👼"];
+
+  let roomState = {
+    roomId: DEFAULT_SALA_ID,
+    stage: 1,
+    guests: [],
+    draw: null,
+  };
+
+  let activeGuestIndexForPref = -1;
+  let activeDrawItemForUnlock = null;
+  let activeEnvelopeItem = null;
+  let isDirectSingleEnvelope = false;
+  let pollTimer = null;
+
+  // --- Referencias del DOM ---
+  const viewStep1 = document.getElementById("view-step1-names");
+  const viewStep2 = document.getElementById("view-step2-preferences");
+  const viewStep3 = document.getElementById("view-step3-draw-done");
+  const viewEnvelope = document.getElementById("view-envelope");
+
+  // Etapa 1
+  const inputGuestName = document.getElementById("input-guest-name");
+  const btnAddName = document.getElementById("btn-add-name");
+  const namesCountBadge = document.getElementById("names-count-badge");
+  const emptyNamesHint = document.getElementById("empty-names-hint");
+  const namesChipsUl = document.getElementById("names-chips-ul");
+  const step1Error = document.getElementById("step1-error");
+  const btnStartRoom = document.getElementById("btn-start-room");
+
+  // Etapa 2
+  const localFileBox = document.getElementById("local-file-box");
+  const publicUrlInput = document.getElementById("public-url-input");
+  const btnWaInviteRoom = document.getElementById("btn-wa-invite-room");
+  const btnCopyRoomLink = document.getElementById("btn-copy-room-link");
+  const progressStatusText = document.getElementById("progress-status-text");
+  const progressBarFill = document.getElementById("progress-bar-fill");
+  const syncBadge = document.getElementById("sync-badge");
+  const guestsPrefGrid = document.getElementById("guests-pref-grid");
+  const drawReadyHint = document.getElementById("draw-ready-hint");
+  const btnExecuteDraw = document.getElementById("btn-execute-draw");
+  const btnBackStep1 = document.getElementById("btn-back-step1");
+
+  // Modal de Preferencias del Invitado
+  const prefModal = document.getElementById("pref-modal");
+  const prefModalName = document.getElementById("pref-modal-name");
+  const prefModalSizes = document.getElementById("pref-modal-sizes");
+  const prefModalWishes = document.getElementById("pref-modal-wishes");
+  const prefModalPin = document.getElementById("pref-modal-pin");
+  const prefModalError = document.getElementById("pref-modal-error");
+  const btnPrefCancel = document.getElementById("btn-pref-cancel");
+  const btnPrefSave = document.getElementById("btn-pref-save");
+
+  // Etapa 3
+  const guestsResultGrid = document.getElementById("guests-result-grid");
+  const btnWaResultsGroup = document.getElementById("btn-wa-results-group");
+  const btnCopyResultsGroup = document.getElementById("btn-copy-results-group");
+  const btnToggleIndWhatsapp = document.getElementById("btn-toggle-ind-whatsapp");
+  const indWhatsappUl = document.getElementById("ind-whatsapp-ul");
+  const btnBackToStep2 = document.getElementById("btn-back-to-step2");
+  const btnResetEverything = document.getElementById("btn-reset-everything");
+
+  // Modal Desbloquear Resultado
+  const unlockModal = document.getElementById("unlock-modal");
+  const unlockModalName = document.getElementById("unlock-modal-name");
+  const unlockPinBox = document.getElementById("unlock-pin-box");
+  const unlockPinInput = document.getElementById("unlock-pin-input");
+  const unlockPinError = document.getElementById("unlock-pin-error");
+  const btnUnlockCancel = document.getElementById("btn-unlock-cancel");
+  const btnUnlockConfirm = document.getElementById("btn-unlock-confirm");
+
+  // Vista 4: Sobre Secreto
+  const envGiverName = document.getElementById("env-giver-name");
+  const envClosedBox = document.getElementById("env-closed-box");
+  const envOpenedBox = document.getElementById("env-opened-box");
+  const btnOpenEnvelope = document.getElementById("btn-open-envelope");
+  const envReceiverName = document.getElementById("env-receiver-name");
+  const envPrefOwner = document.getElementById("env-pref-owner");
+  const envReceiverSizes = document.getElementById("env-receiver-sizes");
+  const envReceiverWishes = document.getElementById("env-receiver-wishes");
+  const btnDownloadCard = document.getElementById("btn-download-card");
+  const btnCloseEnvelope = document.getElementById("btn-close-envelope");
+  const envBackWrap = document.getElementById("env-back-wrap");
+  const btnEnvBack = document.getElementById("btn-env-back");
+
+  const toastEl = document.getElementById("toast");
+
+  // =========================================================================
+  // 1. CLIENTE REST DE SUPABASE
+  // =========================================================================
+  function getSupabaseConfig() {
+    const url = (
+      DEFAULT_SUPABASE_URL ||
+      localStorage.getItem(STORAGE_SB_URL) ||
+      ""
+    )
+      .trim()
+      .replace(/\/+$/, "");
+    const key = (
+      DEFAULT_SUPABASE_ANON_KEY ||
+      localStorage.getItem(STORAGE_SB_KEY) ||
+      ""
+    ).trim();
+    return { url, key, enabled: Boolean(url && key) };
+  }
+
+  function sbHeaders(key, extra = {}) {
+    return {
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      "Content-Type": "application/json",
+      ...extra,
+    };
+  }
+
+  async function sbFetchGuests(salaId) {
+    const { url, key, enabled } = getSupabaseConfig();
+    if (!enabled) return null;
+
+    const endpoint = `${url}/rest/v1/participantes_sorteo?sala_id=eq.${encodeURIComponent(
+      salaId
+    )}&select=*&order=nombre.asc`;
+    const res = await fetch(endpoint, {
+      method: "GET",
+      headers: sbHeaders(key),
+    });
+    if (!res.ok) throw new Error(`Supabase GET error ${res.status}`);
+    return await res.json();
+  }
+
+  async function sbUpsertGuestsNames(salaId, guestsArray) {
+    const { url, key, enabled } = getSupabaseConfig();
+    if (!enabled) return false;
+
+    const rows = guestsArray.map((g) => ({
+      sala_id: salaId,
+      nombre: g.name,
+      talles: g.sizes || "",
+      preferencias: g.wishes || "",
+      clave: g.pin || "",
+      completado: Boolean(g.done),
+      asignado_a: "",
+    }));
+
+    const endpoint = `${url}/rest/v1/participantes_sorteo?on_conflict=sala_id,nombre`;
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: sbHeaders(key, {
+        Prefer: "resolution=merge-duplicates,return=representation",
+      }),
+      body: JSON.stringify(rows),
+    });
+    return res.ok;
+  }
+
+  async function sbUpdateGuestPreference(salaId, guest) {
+    const { url, key, enabled } = getSupabaseConfig();
+    if (!enabled) return false;
+
+    const endpoint = `${url}/rest/v1/participantes_sorteo?sala_id=eq.${encodeURIComponent(
+      salaId
+    )}&nombre=eq.${encodeURIComponent(guest.name)}`;
+    const res = await fetch(endpoint, {
+      method: "PATCH",
+      headers: sbHeaders(key),
+      body: JSON.stringify({
+        talles: guest.sizes,
+        preferencias: guest.wishes,
+        clave: guest.pin,
+        completado: true,
+      }),
+    });
+    return res.ok;
+  }
+
+  async function sbSaveDrawAssignments(salaId, pairsArray) {
+    const { url, key, enabled } = getSupabaseConfig();
+    if (!enabled) return false;
+
+    for (const pair of pairsArray) {
+      const endpoint = `${url}/rest/v1/participantes_sorteo?sala_id=eq.${encodeURIComponent(
+        salaId
+      )}&nombre=eq.${encodeURIComponent(pair.g)}`;
+      await fetch(endpoint, {
+        method: "PATCH",
+        headers: sbHeaders(key),
+        body: JSON.stringify({ asignado_a: pair.r }),
+      });
+    }
+    return true;
+  }
+
+  async function sbDeleteRoom(salaId) {
+    const { url, key, enabled } = getSupabaseConfig();
+    if (!enabled) return false;
+
+    const endpoint = `${url}/rest/v1/participantes_sorteo?sala_id=eq.${encodeURIComponent(
+      salaId
+    )}`;
+    const res = await fetch(endpoint, {
+      method: "DELETE",
+      headers: sbHeaders(key),
+    });
+    return res.ok;
+  }
+
+  async function syncFromSupabase() {
+    const { enabled } = getSupabaseConfig();
+    if (!enabled) return false;
+
+    try {
+      const rows = await sbFetchGuests(roomState.roomId || DEFAULT_SALA_ID);
+      if (!rows || rows.length === 0) return false;
+
+      if (syncBadge) {
+        syncBadge.textContent = "⚡ Supabase Conectado";
+      }
+
+      roomState.guests = rows.map((r) => ({
+        name: r.nombre,
+        sizes: r.talles || "",
+        wishes: r.preferencias || "",
+        pin: r.clave || "",
+        done: Boolean(r.completado),
+        assignedTo: r.asignado_a || "",
+      }));
+
+      const allAssigned = rows.every((r) => Boolean(r.asignado_a));
+      if (allAssigned && rows.length >= 3) {
+        const byName = {};
+        rows.forEach((r) => {
+          byName[r.nombre] = r;
+        });
+
+        roomState.draw = rows.map((r) => {
+          const target = byName[r.asignado_a] || {};
+          return {
+            g: r.nombre,
+            r: r.asignado_a,
+            rs: target.talles || "No especificó talles",
+            rw: target.preferencias || "¡Sorpresa libre!",
+            pin: r.clave || "",
+          };
+        });
+        roomState.stage = 3;
+      } else {
+        roomState.draw = null;
+        if (roomState.stage === 1) roomState.stage = 2;
+      }
+
+      saveLocalRoom();
+      return true;
+    } catch (e) {
+      console.warn("Error leyendo de Supabase:", e);
+      return false;
+    }
+  }
+
+  function startSupabasePolling() {
+    clearInterval(pollTimer);
+    const { enabled } = getSupabaseConfig();
+    if (!enabled) return;
+
+    pollTimer = setInterval(async () => {
+      const prevStage = roomState.stage;
+      const prevCompleted = roomState.guests.filter((g) => g.done).length;
+      const ok = await syncFromSupabase();
+      if (!ok) return;
+
+      const newCompleted = roomState.guests.filter((g) => g.done).length;
+      if (roomState.stage === 3 && prevStage !== 3) {
+        renderStep3Results();
+        showOnlyView(viewStep3);
+        launchConfetti();
+      } else if (roomState.stage === 2 && newCompleted !== prevCompleted) {
+        renderStep2Preferences();
+      }
+    }, 3500);
+  }
+
+  // =========================================================================
+  // 2. CODIFICACIÓN Y UTILIDADES
+  // =========================================================================
+  function encodePayload(obj) {
+    const jsonStr = JSON.stringify(obj);
+    const utf8Bytes = new TextEncoder().encode(jsonStr);
+    const keyBytes = new TextEncoder().encode(SECRET_KEY);
+    const xored = new Uint8Array(utf8Bytes.length);
+
+    for (let i = 0; i < utf8Bytes.length; i++) {
+      xored[i] = utf8Bytes[i] ^ keyBytes[i % keyBytes.length];
+    }
+
+    let binary = "";
+    for (let i = 0; i < xored.length; i++) {
+      binary += String.fromCharCode(xored[i]);
+    }
+    return btoa(binary)
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+  }
+
+  function decodePayload(token) {
+    try {
+      let base64 = token.replace(/-/g, "+").replace(/_/g, "/");
+      while (base64.length % 4 !== 0) {
+        base64 += "=";
+      }
+      const binary = atob(base64);
+      const xored = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        xored[i] = binary.charCodeAt(i);
+      }
+      const keyBytes = new TextEncoder().encode(SECRET_KEY);
+      const utf8Bytes = new Uint8Array(xored.length);
+      for (let i = 0; i < xored.length; i++) {
+        utf8Bytes[i] = xored[i] ^ keyBytes[i % keyBytes.length];
+      }
+      return JSON.parse(new TextDecoder().decode(utf8Bytes));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function cleanText(str) {
+    return (str || "").trim().replace(/\s+/g, " ");
+  }
+
+  function showOnlyView(view) {
+    [viewStep1, viewStep2, viewStep3, viewEnvelope].forEach((v) =>
+      v.classList.add("hidden")
+    );
+    view.classList.remove("hidden");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.remove("hidden");
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => toastEl.classList.add("hidden"), 2800);
+  }
+
+  function saveLocalRoom() {
+    try {
+      localStorage.setItem(STORAGE_ROOM_KEY, JSON.stringify(roomState));
+    } catch (_) {}
+  }
+
+  function loadLocalRoom() {
+    try {
+      const saved = localStorage.getItem(STORAGE_ROOM_KEY);
+      return saved ? JSON.parse(saved) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function buildWhatsAppHref(text) {
+    return `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
+  }
+
+  // =========================================================================
+  // 3. ETAPA 1: CARGAR SOLO LOS NOMBRES
+  // =========================================================================
+  function showStep1Error(msg) {
+    if (!msg) {
+      step1Error.classList.add("hidden");
+      step1Error.textContent = "";
+      return;
+    }
+    step1Error.textContent = msg;
+    step1Error.classList.remove("hidden");
+  }
+
+  function renderNamesChips() {
+    namesChipsUl.innerHTML = "";
+    const count = roomState.guests.length;
+    namesCountBadge.textContent = `${count} ${count === 1 ? "anotado" : "anotados"}`;
+
+    if (count === 0) {
+      emptyNamesHint.classList.remove("hidden");
+      return;
+    }
+    emptyNamesHint.classList.add("hidden");
+
+    roomState.guests.forEach((g, idx) => {
+      const li = document.createElement("li");
+      li.className = "chip-item";
+
+      const span = document.createElement("span");
+      span.textContent = `${AVATARS[idx % AVATARS.length]} ${g.name}`;
+
+      const btnDel = document.createElement("button");
+      btnDel.type = "button";
+      btnDel.className = "chip-remove";
+      btnDel.title = `Quitar a ${g.name}`;
+      btnDel.textContent = "✕";
+      btnDel.addEventListener("click", () => {
+        roomState.guests.splice(idx, 1);
+        saveLocalRoom();
+        renderNamesChips();
+      });
+
+      li.appendChild(span);
+      li.appendChild(btnDel);
+      namesChipsUl.appendChild(li);
+    });
+  }
+
+  function addGuestNameOnly() {
+    const name = cleanText(inputGuestName.value);
+    if (!name) return false;
+
+    const exists = roomState.guests.some(
+      (g) => g.name.toLowerCase() === name.toLowerCase()
+    );
+    if (exists) {
+      showStep1Error(`"${name}" ya está en la lista.`);
+      return false;
+    }
+
+    showStep1Error("");
+    roomState.guests.push({
+      name,
+      sizes: "",
+      wishes: "",
+      pin: "",
+      done: false,
+    });
+
+    inputGuestName.value = "";
+    saveLocalRoom();
+    renderNamesChips();
+    inputGuestName.focus();
+    return true;
+  }
+
+  btnAddName.addEventListener("click", addGuestNameOnly);
+  inputGuestName.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      addGuestNameOnly();
+    }
+  });
+
+  btnStartRoom.addEventListener("click", async () => {
+    if (cleanText(inputGuestName.value)) {
+      if (!addGuestNameOnly()) return;
+    }
+
+    if (roomState.guests.length < 3) {
+      showStep1Error("Cargá al menos 3 invitados para poder armar el sorteo.");
+      return;
+    }
+
+    showStep1Error("");
+    if (!roomState.roomId) {
+      roomState.roomId = DEFAULT_SALA_ID;
+    }
+    roomState.stage = 2;
+    saveLocalRoom();
+
+    // Si Supabase está configurado, guardamos los invitados en la tabla participantes_sorteo
+    const { enabled } = getSupabaseConfig();
+    if (enabled) {
+      await sbUpsertGuestsNames(roomState.roomId, roomState.guests);
+      startSupabasePolling();
+    }
+
+    renderStep2Preferences();
+    showOnlyView(viewStep2);
+  });
+
+  // =========================================================================
+  // 4. ETAPA 2: CADA INVITADO TOCA SU NOMBRE Y CARGA PREFERENCIAS
+  // =========================================================================
+  function getBaseUrl() {
+    if (publicUrlInput && publicUrlInput.value.trim()) {
+      const custom = publicUrlInput.value.trim().replace(/\/+$/, "");
+      try {
+        localStorage.setItem("sorteo_public_url", custom);
+      } catch (_) {}
+      return custom;
+    }
+    try {
+      const savedUrl = localStorage.getItem("sorteo_public_url");
+      if (savedUrl && window.location.protocol === "file:") {
+        if (publicUrlInput) publicUrlInput.value = savedUrl;
+        return savedUrl.replace(/\/+$/, "");
+      }
+    } catch (_) {}
+    return window.location.href.split("?")[0].split("#")[0];
+  }
+
+  function getRoomShareUrl() {
+    const base = getBaseUrl();
+    const { enabled } = getSupabaseConfig();
+    // Si tiene Supabase + GitHub Pages, el link es 100% limpio sin códigos largos!
+    if (enabled) {
+      return base;
+    }
+    const compactRoom = {
+      id: roomState.roomId,
+      names: roomState.guests.map((g) => g.name),
+    };
+    return `${base}?r=${encodePayload(compactRoom)}`;
+  }
+
+  function renderStep2Preferences() {
+    if (localFileBox) {
+      if (window.location.protocol === "file:") {
+        localFileBox.classList.remove("hidden");
+      } else {
+        localFileBox.classList.add("hidden");
+      }
+    }
+
+    const total = roomState.guests.length;
+    const completed = roomState.guests.filter((g) => g.done).length;
+    const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+
+    progressStatusText.textContent = `${completed} de ${total} invitados completaron sus preferencias`;
+    progressBarFill.style.width = `${pct}%`;
+
+    if (completed === total && total >= 3) {
+      drawReadyHint.innerHTML =
+        "🎉 <strong>¡Ya completaron todos sus preferencias!</strong> Ya podés tocar el botón para hacer el sorteo:";
+    } else {
+      drawReadyHint.textContent =
+        "A medida que cada uno toca su nombre y guarda lo que quiere, se pone en verde ✅. Cuando estén todos, tocá para sortear:";
+    }
+
+    const roomUrl = getRoomShareUrl();
+    const waInviteText =
+      `*¡Navidad es Jesús! - Papá Noel Invisible*\n\n` +
+      `¡Hola! Entrá a este enlace, *tocá tu nombre* y anotá tus talles y qué te gustaría que te regalen.\n` +
+      `Cuando todos terminemos de anotar nuestras preferencias, se hace el sorteo:\n\n` +
+      `${roomUrl}`;
+
+    btnWaInviteRoom.href = buildWhatsAppHref(waInviteText);
+    btnCopyRoomLink.onclick = () => {
+      navigator.clipboard.writeText(roomUrl);
+      showToast("✅ ¡Enlace copiado para mandar al grupo!");
+    };
+
+    guestsPrefGrid.innerHTML = "";
+    roomState.guests.forEach((g, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `guest-pref-card ${g.done ? "completed" : ""}`;
+
+      const avatar = document.createElement("span");
+      avatar.className = "guest-pref-avatar";
+      avatar.textContent = AVATARS[idx % AVATARS.length];
+
+      const name = document.createElement("span");
+      name.className = "guest-pref-name";
+      name.textContent = g.name;
+
+      const badge = document.createElement("span");
+      badge.className = "guest-pref-badge";
+      badge.textContent = g.done ? "✅ ¡Ya completó!" : "✍️ Tocá para completar";
+
+      btn.appendChild(avatar);
+      btn.appendChild(name);
+      btn.appendChild(badge);
+
+      btn.addEventListener("click", () => openGuestPreferenceModal(idx));
+      guestsPrefGrid.appendChild(btn);
+    });
+  }
+
+  function openGuestPreferenceModal(idx) {
+    const g = roomState.guests[idx];
+    if (!g) return;
+    activeGuestIndexForPref = idx;
+
+    prefModalName.textContent = g.name;
+    prefModalSizes.value = g.sizes || "";
+    prefModalWishes.value = g.wishes || "";
+    prefModalPin.value = g.pin || "";
+    prefModalError.classList.add("hidden");
+
+    prefModal.classList.remove("hidden");
+    setTimeout(() => prefModalSizes.focus(), 80);
+  }
+
+  btnPrefCancel.addEventListener("click", () => {
+    prefModal.classList.add("hidden");
+    activeGuestIndexForPref = -1;
+  });
+
+  btnPrefSave.addEventListener("click", async () => {
+    if (activeGuestIndexForPref < 0) return;
+    const g = roomState.guests[activeGuestIndexForPref];
+    if (!g) return;
+
+    const sizes = cleanText(prefModalSizes.value);
+    const wishes = cleanText(prefModalWishes.value);
+    const pin = cleanText(prefModalPin.value);
+
+    if (!sizes && !wishes) {
+      prefModalError.textContent =
+        "Escribí al menos qué te gustaría que te regalen o tus talles para ayudar a tu Papá Noel Invisible.";
+      prefModalError.classList.remove("hidden");
+      return;
+    }
+
+    g.sizes = sizes || "No especificó talles";
+    g.wishes = wishes || "¡Sorpresa libre!";
+    g.pin = pin;
+    g.done = true;
+
+    prefModal.classList.add("hidden");
+    activeGuestIndexForPref = -1;
+
+    saveLocalRoom();
+    renderStep2Preferences();
+
+    const { enabled } = getSupabaseConfig();
+    if (enabled) {
+      await sbUpdateGuestPreference(roomState.roomId, g);
+    }
+
+    showToast(`✅ ¡Preferencias de ${g.name} guardadas!`);
+  });
+
+  if (publicUrlInput) {
+    publicUrlInput.addEventListener("input", () => {
+      renderStep2Preferences();
+    });
+  }
+
+  btnBackStep1.addEventListener("click", () => {
+    roomState.stage = 1;
+    saveLocalRoom();
+    renderNamesChips();
+    showOnlyView(viewStep1);
+  });
+
+  // =========================================================================
+  // 5. HACER EL SORTEO (CUANDO TODOS COMPLETARON SUS PREFERENCIAS)
+  // =========================================================================
+  function cryptoRandomInt(max) {
+    if (window.crypto && window.crypto.getRandomValues) {
+      const arr = new Uint32Array(1);
+      window.crypto.getRandomValues(arr);
+      return arr[0] % max;
+    }
+    return Math.floor(Math.random() * max);
+  }
+
+  btnExecuteDraw.addEventListener("click", async () => {
+    if (roomState.guests.length < 3) return;
+
+    const shuffled = [...roomState.guests];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = cryptoRandomInt(i + 1);
+      const tmp = shuffled[i];
+      shuffled[i] = shuffled[j];
+      shuffled[j] = tmp;
+    }
+
+    const pairs = shuffled.map((giver, idx) => {
+      const receiver = shuffled[(idx + 1) % shuffled.length];
+      return {
+        g: giver.name,
+        r: receiver.name,
+        rs: receiver.sizes || "No especificó talles",
+        rw: receiver.wishes || "¡Sorpresa libre!",
+        pin: giver.pin || "",
+      };
+    });
+
+    pairs.sort((a, b) => a.g.localeCompare(b.g, "es", { sensitivity: "base" }));
+
+    roomState.draw = pairs;
+    roomState.stage = 3;
+    saveLocalRoom();
+
+    const { enabled } = getSupabaseConfig();
+    if (enabled) {
+      await sbSaveDrawAssignments(roomState.roomId, pairs);
+    }
+
+    renderStep3Results();
+    launchConfetti();
+    showOnlyView(viewStep3);
+  });
+
+  // =========================================================================
+  // 6. ETAPA 3: SORTEO REALIZADO -> ABRIR SOBRE CON PREFERENCIAS
+  // =========================================================================
+  function renderStep3Results() {
+    if (!Array.isArray(roomState.draw)) return;
+    guestsResultGrid.innerHTML = "";
+    indWhatsappUl.innerHTML = "";
+
+    const base = getBaseUrl();
+    const { enabled } = getSupabaseConfig();
+    const isOnline = base.startsWith("http");
+
+    const fullGroupResultsUrl = enabled
+      ? base
+      : `${base}?s=${encodePayload(roomState.draw)}`;
+
+    roomState.draw.forEach((item, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "participant-card-btn";
+
+      const emoji = document.createElement("span");
+      emoji.className = "avatar-emoji";
+      emoji.textContent = AVATARS[idx % AVATARS.length];
+
+      const name = document.createElement("span");
+      name.textContent = item.g;
+
+      const pill = document.createElement("span");
+      pill.className = "open-pill";
+      pill.textContent = item.pin ? "🔒 Abrir con mi clave" : "🎁 Abrir mi sobre";
+
+      btn.appendChild(emoji);
+      btn.appendChild(name);
+      btn.appendChild(pill);
+
+      btn.addEventListener("click", () => promptUnlockResult(item));
+      guestsResultGrid.appendChild(btn);
+
+      // Fila de WhatsApp individual
+      const li = document.createElement("li");
+      li.className = "result-send-item";
+
+      const spanName = document.createElement("span");
+      spanName.className = "result-person-name";
+      spanName.textContent = item.g;
+
+      const singleUrl = enabled
+        ? base
+        : `${base}?p=${encodePayload(item)}`;
+
+      let waSingleText = "";
+      if (isOnline) {
+        waSingleText =
+          `*¡Navidad es Jesús! - Papá Noel Invisible*\n\n` +
+          `¡Hola *${item.g}*! Ya se hizo el sorteo. Tocá este enlace para abrir tu sobre secreto y ver quién te tocó junto con sus talles y lo que pidió de regalo:\n\n` +
+          `${singleUrl}`;
+      } else {
+        waSingleText =
+          `*¡Navidad es Jesús! - Papá Noel Invisible*\n` +
+          `*SOBRE SECRETO EXCLUSIVO PARA ${item.g.toUpperCase()}*\n` +
+          `_(Bajá para ver quién te tocó y sus preferencias)_\n` +
+          `\n.\n.\n.\n.\n.\n.\n.\n.\n` +
+          `*Te tocó hacerle un regalo a:* *${item.r}*\n\n` +
+          `*Sus talles:* ${item.rs}\n` +
+          `*Qué le gustaría:* ${item.rw}\n\n` +
+          `_¡Guardá el secreto hasta Navidad!_`;
+      }
+
+      const aWa = document.createElement("a");
+      aWa.href = buildWhatsAppHref(waSingleText);
+      aWa.target = "_blank";
+      aWa.rel = "noopener";
+      aWa.className = "btn btn-whatsapp btn-sm";
+      aWa.textContent = "📲 Mandar su sobre";
+
+      li.appendChild(spanName);
+      li.appendChild(aWa);
+      indWhatsappUl.appendChild(li);
+    });
+
+    const groupWaMsg =
+      `*¡Navidad es Jesús! - ¡Ya está el Sorteo!*\n\n` +
+      `Ya están cargadas las preferencias de todos y se realizó el sorteo.\n` +
+      `Entrá al enlace, tocá *tu nombre* y descubrí quién te tocó junto con sus talles y lo que le gustaría recibir:\n\n` +
+      `${fullGroupResultsUrl}`;
+
+    btnWaResultsGroup.href = buildWhatsAppHref(groupWaMsg);
+    btnCopyResultsGroup.onclick = () => {
+      navigator.clipboard.writeText(fullGroupResultsUrl);
+      showToast("✅ ¡Enlace de resultados copiado!");
+    };
+  }
+
+  btnToggleIndWhatsapp.addEventListener("click", () => {
+    indWhatsappUl.classList.toggle("hidden");
+  });
+
+  function promptUnlockResult(item) {
+    activeDrawItemForUnlock = item;
+    unlockModalName.textContent = item.g;
+    unlockPinError.classList.add("hidden");
+    unlockPinInput.value = "";
+
+    if (item.pin) {
+      unlockPinBox.classList.remove("hidden");
+      setTimeout(() => unlockPinInput.focus(), 80);
+    } else {
+      unlockPinBox.classList.add("hidden");
+    }
+
+    unlockModal.classList.remove("hidden");
+  }
+
+  btnUnlockCancel.addEventListener("click", () => {
+    unlockModal.classList.add("hidden");
+    activeDrawItemForUnlock = null;
+  });
+
+  function confirmUnlockResult() {
+    if (!activeDrawItemForUnlock) return;
+    if (activeDrawItemForUnlock.pin) {
+      const typed = cleanText(unlockPinInput.value);
+      if (typed.toLowerCase() !== activeDrawItemForUnlock.pin.toLowerCase()) {
+        unlockPinError.classList.remove("hidden");
+        return;
+      }
+    }
+
+    const item = activeDrawItemForUnlock;
+    unlockModal.classList.add("hidden");
+    activeDrawItemForUnlock = null;
+    openSecretEnvelope(item);
+  }
+
+  btnUnlockConfirm.addEventListener("click", confirmUnlockResult);
+  unlockPinInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      confirmUnlockResult();
+    }
+  });
+
+  function openSecretEnvelope(item) {
+    activeEnvelopeItem = item;
+    envGiverName.textContent = item.g;
+    envReceiverName.textContent = item.r;
+    envPrefOwner.textContent = item.r;
+    envReceiverSizes.textContent = item.rs || "No especificó talles";
+    envReceiverWishes.textContent = item.rw || "¡Sorpresa libre!";
+
+    envClosedBox.classList.remove("hidden");
+    envOpenedBox.classList.add("hidden");
+
+    if (isDirectSingleEnvelope) {
+      envBackWrap.classList.add("hidden");
+    } else {
+      envBackWrap.classList.remove("hidden");
+    }
+
+    showOnlyView(viewEnvelope);
+  }
+
+  btnOpenEnvelope.addEventListener("click", () => {
+    envClosedBox.classList.add("hidden");
+    envOpenedBox.classList.remove("hidden");
+    launchConfetti();
+  });
+
+  btnCloseEnvelope.addEventListener("click", () => {
+    envOpenedBox.classList.add("hidden");
+    envClosedBox.classList.remove("hidden");
+  });
+
+  btnEnvBack.addEventListener("click", () => {
+    showOnlyView(viewStep3);
+  });
+
+  btnBackToStep2.addEventListener("click", () => {
+    roomState.stage = 2;
+    saveLocalRoom();
+    renderStep2Preferences();
+    showOnlyView(viewStep2);
+  });
+
+  btnResetEverything.addEventListener("click", async () => {
+    const { enabled } = getSupabaseConfig();
+    if (enabled) {
+      await sbDeleteRoom(roomState.roomId || DEFAULT_SALA_ID);
+    }
+    roomState = {
+      roomId: DEFAULT_SALA_ID,
+      stage: 1,
+      guests: [],
+      draw: null,
+    };
+    saveLocalRoom();
+    window.history.pushState({}, "", window.location.pathname);
+    renderNamesChips();
+    showOnlyView(viewStep1);
+    showToast("🔄 Sorteo reiniciado desde cero");
+  });
+
+  // =========================================================================
+  // 7. DESCARGAR TARJETA RECORDATORIO CON TALLES Y PREFERENCIAS
+  // =========================================================================
+  btnDownloadCard.addEventListener("click", () => {
+    if (!activeEnvelopeItem) return;
+    const { g, r, rs, rw } = activeEnvelopeItem;
+    const heroImg = document.getElementById("hero-img");
+
+    const buildAndDownload = (includePhoto) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 800;
+      canvas.height = 1140;
+      const ctx = canvas.getContext("2d");
+
+      const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+      grad.addColorStop(0, "#0b0f29");
+      grad.addColorStop(0.5, "#191c4d");
+      grad.addColorStop(1, "#090c22");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.strokeStyle = "#fbbf24";
+      ctx.lineWidth = 8;
+      ctx.strokeRect(28, 28, canvas.width - 56, canvas.height - 56);
+
+      if (includePhoto && heroImg && heroImg.complete && heroImg.naturalWidth > 0) {
+        const targetH = 420;
+        const aspect = heroImg.naturalWidth / heroImg.naturalHeight;
+        const targetW = targetH * aspect;
+        const x = (canvas.width - targetW) / 2;
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(x, 55, targetW, targetH, 24);
+        ctx.clip();
+        ctx.drawImage(heroImg, x, 55, targetW, targetH);
+        ctx.restore();
+      } else {
+        ctx.textAlign = "center";
+        ctx.font = "120px sans-serif";
+        ctx.fillText("🎄🎅🎁", canvas.width / 2, 300);
+      }
+
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#fde68a";
+      ctx.font = "bold 34px 'Plus Jakarta Sans', sans-serif";
+      ctx.fillText("¡Navidad es Jesús!", canvas.width / 2, 535);
+
+      ctx.fillStyle = "#cbd5e1";
+      ctx.font = "26px 'Plus Jakarta Sans', sans-serif";
+      ctx.fillText(`Hola ${g}, te tocó hacerle un regalo a:`, canvas.width / 2, 595);
+
+      ctx.fillStyle = "#991b1b";
+      ctx.strokeStyle = "#fbbf24";
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.roundRect(85, 625, 630, 130, 22);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#fef08a";
+      ctx.font = "bold 52px Georgia, serif";
+      ctx.fillText(`🎁 ${r} 🎁`, canvas.width / 2, 708);
+
+      ctx.fillStyle = "rgba(15, 23, 66, 0.9)";
+      ctx.strokeStyle = "rgba(253, 230, 138, 0.6)";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(85, 785, 630, 210, 18);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#fbbf24";
+      ctx.font = "bold 24px 'Plus Jakarta Sans', sans-serif";
+      ctx.fillText(`📋 Lo que pidió ${r}:`, canvas.width / 2, 835);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "23px 'Plus Jakarta Sans', sans-serif";
+      const sizesLine = `👕 Talles: ${rs || "No especificó"}`;
+      const wishesLine = `🎁 Le gustaría: ${rw || "¡Sorpresa libre!"}`;
+      ctx.fillText(
+        sizesLine.length > 52 ? sizesLine.slice(0, 50) + "..." : sizesLine,
+        canvas.width / 2,
+        890
+      );
+      ctx.fillText(
+        wishesLine.length > 52 ? wishesLine.slice(0, 50) + "..." : wishesLine,
+        canvas.width / 2,
+        940
+      );
+
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "20px 'Plus Jakarta Sans', sans-serif";
+      ctx.fillText("🤫 ¡Guardá el secreto hasta Navidad!", canvas.width / 2, 1055);
+
+      const link = document.createElement("a");
+      link.download = `Papa-Noel-Invisible-${g}.png`;
+      try {
+        link.href = canvas.toDataURL("image/png");
+        link.click();
+        showToast("📥 ¡Tarjeta guardada en tu celular!");
+      } catch (_) {
+        if (includePhoto) buildAndDownload(false);
+      }
+    };
+
+    buildAndDownload(true);
+  });
+
+  // =========================================================================
+  // 8. NIEVE Y CONFETI
+  // =========================================================================
+  function initSnowAnimation() {
+    const canvas = document.getElementById("snow-canvas");
+    const ctx = canvas.getContext("2d");
+    let width = (canvas.width = window.innerWidth);
+    let height = (canvas.height = window.innerHeight);
+
+    window.addEventListener("resize", () => {
+      width = canvas.width = window.innerWidth;
+      height = canvas.height = window.innerHeight;
+    });
+
+    const flakes = Array.from({ length: 50 }, () => ({
+      x: Math.random() * width,
+      y: Math.random() * height,
+      r: Math.random() * 2.5 + 1,
+      d: Math.random() * 0.7 + 0.3,
+      gold: Math.random() < 0.25,
+    }));
+
+    function drawSnow() {
+      ctx.clearRect(0, 0, width, height);
+      for (const f of flakes) {
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+        ctx.fillStyle = f.gold
+          ? "rgba(253, 230, 138, 0.75)"
+          : "rgba(255, 255, 255, 0.65)";
+        ctx.fill();
+
+        f.y += f.d;
+        f.x += Math.sin(f.y * 0.015) * 0.35;
+        if (f.y > height) {
+          f.y = -5;
+          f.x = Math.random() * width;
+        }
+      }
+      requestAnimationFrame(drawSnow);
+    }
+    drawSnow();
+  }
+
+  function launchConfetti() {
+    const canvas = document.getElementById("confetti-canvas");
+    const ctx = canvas.getContext("2d");
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+
+    const colors = ["#fbbf24", "#fde68a", "#ef4444", "#22c55e", "#ffffff"];
+    const pieces = Array.from({ length: 85 }, () => ({
+      x: canvas.width / 2 + (Math.random() - 0.5) * 80,
+      y: canvas.height * 0.45,
+      vx: (Math.random() - 0.5) * 14,
+      vy: Math.random() * -14 - 4,
+      size: Math.random() * 8 + 5,
+      color: colors[Math.floor(Math.random() * colors.length)],
+      rot: Math.random() * Math.PI,
+      vrot: (Math.random() - 0.5) * 0.2,
+    }));
+
+    let frame = 0;
+    function step() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      pieces.forEach((p) => {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.38;
+        p.rot += p.vrot;
+
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.65);
+        ctx.restore();
+      });
+      frame++;
+      if (frame < 110) {
+        requestAnimationFrame(step);
+      } else {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
+    }
+    step();
+  }
+
+  // =========================================================================
+  // 9. INICIO DE LA APP
+  // =========================================================================
+  async function initApp() {
+    initSnowAnimation();
+
+    // 1. Si Supabase está activo y ya tiene invitados cargados, sincroniza directo desde Supabase!
+    const { enabled } = getSupabaseConfig();
+    if (enabled) {
+      const loadedFromSb = await syncFromSupabase();
+      startSupabasePolling();
+      if (loadedFromSb) {
+        if (roomState.stage === 3 && roomState.draw) {
+          renderStep3Results();
+          showOnlyView(viewStep3);
+        } else {
+          roomState.stage = 2;
+          renderStep2Preferences();
+          showOnlyView(viewStep2);
+        }
+        return;
+      }
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const singleToken = params.get("p");
+    const drawToken = params.get("s");
+    const roomToken = params.get("r");
+
+    if (singleToken) {
+      const item = decodePayload(singleToken);
+      if (item && item.g && item.r) {
+        isDirectSingleEnvelope = true;
+        openSecretEnvelope(item);
+        return;
+      }
+    }
+
+    if (drawToken) {
+      const drawArr = decodePayload(drawToken);
+      if (Array.isArray(drawArr) && drawArr.length > 0) {
+        roomState.draw = drawArr;
+        roomState.stage = 3;
+        renderStep3Results();
+        showOnlyView(viewStep3);
+        return;
+      }
+    }
+
+    if (roomToken) {
+      const parsedRoom = decodePayload(roomToken);
+      if (parsedRoom && parsedRoom.id && Array.isArray(parsedRoom.names)) {
+        roomState = {
+          roomId: parsedRoom.id,
+          stage: 2,
+          guests: parsedRoom.names.map((n) => ({
+            name: n,
+            sizes: "",
+            wishes: "",
+            pin: "",
+            done: false,
+          })),
+          draw: null,
+        };
+        renderStep2Preferences();
+        showOnlyView(viewStep2);
+        return;
+      }
+    }
+
+    const saved = loadLocalRoom();
+    if (saved && Array.isArray(saved.guests) && saved.guests.length > 0) {
+      roomState = saved;
+      if (roomState.stage === 3 && roomState.draw) {
+        renderStep3Results();
+        showOnlyView(viewStep3);
+        return;
+      }
+      if (roomState.stage === 2) {
+        renderStep2Preferences();
+        showOnlyView(viewStep2);
+        return;
+      }
+    }
+
+    renderNamesChips();
+    showOnlyView(viewStep1);
+  }
+
+  initApp();
+})();
