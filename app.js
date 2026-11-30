@@ -13,11 +13,11 @@
   "use strict";
 
   // =========================================================================
-  // CONFIGURACIÓN DE SUPABASE
-  // Pegá acá tu Project URL y tu anon public key de Supabase (o cargalas en pantalla)
+  // CONFIGURACIÓN DE SUPABASE Y GITHUB PAGES
   // =========================================================================
-  const DEFAULT_SUPABASE_URL = ""; // Ej: "https://xyzcompany.supabase.co"
-  const DEFAULT_SUPABASE_ANON_KEY = ""; // Ej: "eyJhbGciOiJIUzI1NiIsInR5cCI6..."
+  const DEFAULT_SUPABASE_URL = "https://zadyenitiqjrlzgnqbhq.supabase.co";
+  const DEFAULT_SUPABASE_ANON_KEY = ""; // Pegar acá la anon public key (eyJ... o sb_publishable_...)
+  const DEFAULT_PUBLIC_URL = "https://tatomagno.github.io/Jesus-es-Navidad/";
   const DEFAULT_SALA_ID = "navidad-2026";
 
   const STORAGE_ROOM_KEY = "sorteo_navidad_room_v4";
@@ -504,19 +504,15 @@
   // =========================================================================
   function getBaseUrl() {
     if (publicUrlInput && publicUrlInput.value.trim()) {
-      const custom = publicUrlInput.value.trim().replace(/\/+$/, "");
+      const custom = publicUrlInput.value.trim().replace(/\/+$/, "") + "/";
       try {
         localStorage.setItem("sorteo_public_url", custom);
       } catch (_) {}
       return custom;
     }
-    try {
-      const savedUrl = localStorage.getItem("sorteo_public_url");
-      if (savedUrl && window.location.protocol === "file:") {
-        if (publicUrlInput) publicUrlInput.value = savedUrl;
-        return savedUrl.replace(/\/+$/, "");
-      }
-    } catch (_) {}
+    if (window.location.protocol === "file:" && DEFAULT_PUBLIC_URL) {
+      return DEFAULT_PUBLIC_URL;
+    }
     return window.location.href.split("?")[0].split("#")[0];
   }
 
@@ -536,7 +532,7 @@
 
   function renderStep2Preferences() {
     if (localFileBox) {
-      if (window.location.protocol === "file:") {
+      if (window.location.protocol === "file:" && !DEFAULT_PUBLIC_URL) {
         localFileBox.classList.remove("hidden");
       } else {
         localFileBox.classList.add("hidden");
