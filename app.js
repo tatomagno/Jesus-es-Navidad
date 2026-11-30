@@ -244,9 +244,10 @@
     if (!enabled || !salaId) return false;
 
     for (const pair of pairsArray) {
+      // Solo actualiza si asignado_a está vacío ("") para que JAMÁS se pueda sobrescribir un sorteo ya hecho
       const endpoint = `${url}/rest/v1/participantes_sorteo?sala_id=eq.${encodeURIComponent(
         salaId
-      )}&nombre=eq.${encodeURIComponent(pair.g)}`;
+      )}&nombre=eq.${encodeURIComponent(pair.g)}&asignado_a=eq.`;
       await fetch(endpoint, {
         method: "PATCH",
         headers: sbHeaders(key),
@@ -752,9 +753,17 @@
     const { enabled } = getSupabaseConfig();
     if (enabled) {
       await sbUpdateGuestPreference(roomState.roomId, g);
+      await syncFromSupabase();
     }
 
     showToast(`🔒 ¡Preferencias de ${g.name} guardadas y cerradas con candado!`);
+
+    // Si con esta persona ya completaron TODOS los invitados, hacemos el sorteo automáticamente UNA SOLA VEZ
+    const allDoneNow =
+      roomState.guests.length >= 3 && roomState.guests.every((item) => item.done);
+    if (allDoneNow) {
+      await executeDrawOnce();
+    }
   });
 
   if (publicUrlInput) {
@@ -791,7 +800,7 @@
   }
 
   // =========================================================================
-  // 6. HACER EL SORTEO
+  // 6. HACER EL SORTEO (UNA SOLA VEZ Y BLOQUEAR DEFINITIVAMENTE)
   // =========================================================================
   function cryptoRandomInt(max) {
     if (window.crypto && window.crypto.getRandomValues) {
@@ -802,46 +811,85 @@
     return Math.floor(Math.random() * max);
   }
 
-  btnExecuteDraw.addEventListener("click", async () => {
-    const { enabled } = getSupabaseConfig();
-    if (enabled) {
-      await syncFromSupabase();
+  let isDrawingInProgress = false;
+
+  async function executeDrawOnce() {
+    if (isDrawingInProgress) return;
+    isDrawingInProgress = true;
+
+    try {
+      const { enabled } = getSupabaseConfig();
+      if (enabled) {
+        await syncFromSupabase();
+      }
+
+      // 1. SI EL SORTEO YA ESTÁ HECHO EN SUPABASE, JAMÁS VOLVER A SORTEAR:
+      // Mostrar directamente el sorteo bloqueado en la base de datos.
+      if (roomState.stage === 3 && Array.isArray(roomState.draw) && roomState.draw.length > 0) {
+        renderStep3Results();
+        showOnlyView(viewStep3);
+        return;
+      }
+
+      if (roomState.guests.length < 3) return;
+
+      // 2. Verificar que TODOS hayan completado sus preferencias antes de permitir sortear
+      const missingGuests = roomState.guests.filter((g) => !g.done).map((g) => g.name);
+      if (missingGuests.length > 0) {
+        const errEl = document.getElementById("step2-error");
+        if (errEl) {
+          errEl.textContent = `⏳ Todavía no se puede sortear. Falta que completen sus preferencias: ${missingGuests.join(", ")}.`;
+          errEl.classList.remove("hidden");
+        }
+        return;
+      }
+
+      const errEl = document.getElementById("step2-error");
+      if (errEl) errEl.classList.add("hidden");
+
+      // 3. Armar un único ciclo cerrado (shuffled[i] -> shuffled[(i + 1) % n])
+      // Nadie se saca a sí mismo, nadie se repite, nadie queda afuera.
+      const shuffled = [...roomState.guests];
+      for (let i = shuffled.length - 1; i > 0; i--) {
+        const j = cryptoRandomInt(i + 1);
+        const tmp = shuffled[i];
+        shuffled[i] = shuffled[j];
+        shuffled[j] = tmp;
+      }
+
+      const pairs = shuffled.map((giver, idx) => {
+        const receiver = shuffled[(idx + 1) % shuffled.length];
+        return {
+          g: giver.name,
+          r: receiver.name,
+          rs: receiver.sizes || "No especificó talles",
+          rw: receiver.wishes || "¡Sorpresa libre!",
+          pin: giver.pin || "",
+        };
+      });
+
+      pairs.sort((a, b) => a.g.localeCompare(b.g, "es", { sensitivity: "base" }));
+
+      if (enabled) {
+        // Guarda en Supabase SOLO si asignado_a está vacío (inmutable)
+        await sbSaveDrawAssignments(roomState.roomId, pairs);
+        // Re-sincroniza desde Supabase para tomar la versión definitiva guardada en la base
+        await syncFromSupabase();
+      } else {
+        roomState.draw = pairs;
+        roomState.stage = 3;
+        saveLocalRoom();
+      }
+
+      renderStep3Results();
+      launchConfetti();
+      showOnlyView(viewStep3);
+    } finally {
+      isDrawingInProgress = false;
     }
-    if (roomState.guests.length < 3) return;
+  }
 
-    const shuffled = [...roomState.guests];
-    for (let i = shuffled.length - 1; i > 0; i--) {
-      const j = cryptoRandomInt(i + 1);
-      const tmp = shuffled[i];
-      shuffled[i] = shuffled[j];
-      shuffled[j] = tmp;
-    }
-
-    const pairs = shuffled.map((giver, idx) => {
-      const receiver = shuffled[(idx + 1) % shuffled.length];
-      return {
-        g: giver.name,
-        r: receiver.name,
-        rs: receiver.sizes || "No especificó talles",
-        rw: receiver.wishes || "¡Sorpresa libre!",
-        pin: giver.pin || "",
-      };
-    });
-
-    pairs.sort((a, b) => a.g.localeCompare(b.g, "es", { sensitivity: "base" }));
-
-    roomState.draw = pairs;
-    roomState.stage = 3;
-    saveLocalRoom();
-
-    if (enabled) {
-      await sbSaveDrawAssignments(roomState.roomId, pairs);
-    }
-
-    renderStep3Results();
-    launchConfetti();
-    showOnlyView(viewStep3);
-  });
+  btnExecuteDraw.addEventListener("click", executeDrawOnce);
 
   // =========================================================================
   // 7. ETAPA 3: SORTEO REALIZADO -> ABRIR SOBRE CON PREFERENCIAS
@@ -999,32 +1047,36 @@
     showOnlyView(viewStep3);
   });
 
-  btnBackToStep2.addEventListener("click", async () => {
-    const { enabled } = getSupabaseConfig();
-    if (enabled && roomState.roomId) {
-      await sbClearAssignments(roomState.roomId);
-    }
-    roomState.draw = null;
-    roomState.stage = 2;
-    saveLocalRoom();
-    renderStep2Preferences();
-    showOnlyView(viewStep2);
-  });
+  if (btnBackToStep2) {
+    btnBackToStep2.addEventListener("click", async () => {
+      const { enabled } = getSupabaseConfig();
+      if (enabled && roomState.roomId) {
+        await sbClearAssignments(roomState.roomId);
+      }
+      roomState.draw = null;
+      roomState.stage = 2;
+      saveLocalRoom();
+      renderStep2Preferences();
+      showOnlyView(viewStep2);
+    });
+  }
 
-  btnResetEverything.addEventListener("click", async () => {
-    roomState = {
-      roomId: "",
-      title: "",
-      stage: 1,
-      guests: [],
-      draw: null,
-    };
-    if (inputDrawTitle) inputDrawTitle.value = "";
-    window.history.pushState({}, "", window.location.pathname);
-    renderNamesChips();
-    showOnlyView(viewStep1);
-    showToast("🔄 Listo para armar otro sorteo nuevo");
-  });
+  if (btnResetEverything) {
+    btnResetEverything.addEventListener("click", async () => {
+      roomState = {
+        roomId: "",
+        title: "",
+        stage: 1,
+        guests: [],
+        draw: null,
+      };
+      if (inputDrawTitle) inputDrawTitle.value = "";
+      window.history.pushState({}, "", window.location.pathname);
+      renderNamesChips();
+      showOnlyView(viewStep1);
+      showToast("🔄 Listo para armar otro sorteo nuevo");
+    });
+  }
 
   // =========================================================================
   // 8. DESCARGAR TARJETA RECORDATORIO CON TALLES Y PREFERENCIAS
