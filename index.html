@@ -27,13 +27,7 @@
         <div class="hero-badge">✨ Papá Noel Invisible ✨</div>
       </div>
       <h1 class="app-title">¡Navidad es Jesús!</h1>
-      <p class="app-subtitle">Sorteo sorpresa de regalos navideños</p>
-
-      <!-- Selector de Grupo / Sorteo (Grandes, Jóvenes, o crear más) -->
-      <div class="groups-switcher-box">
-        <div class="groups-switcher-label">🎄 Elegí el Grupo del Sorteo:</div>
-        <div id="groups-tabs-container" class="groups-tabs"></div>
-      </div>
+      <p class="app-subtitle" id="active-draw-subtitle">Sorteo sorpresa de regalos navideños</p>
     </header>
 
     <!-- =========================================================
@@ -49,8 +43,13 @@
       </div>
 
       <div class="panel-header">
-        <h2>🎅 Paso 1: Cargar solo los nombres</h2>
-        <p>Anotá acá únicamente los nombres de los invitados. Después, <strong>cada invitado entrará a su nombre</strong> para escribir sus propios talles y qué quiere de regalo.</p>
+        <h2>🎅 Paso 1: Crear un Sorteo</h2>
+        <p>Ponele un nombre a este sorteo y anotá solo los nombres de los participantes. Se creará un <strong>enlace exclusivo para este grupo</strong>.</p>
+      </div>
+
+      <div class="form-group">
+        <label for="input-draw-title">🎄 Nombre de este sorteo / grupo</label>
+        <input type="text" id="input-draw-title" class="text-input" placeholder="Ej: Grandes, Jóvenes, Familia..." maxlength="40" autocomplete="off" />
       </div>
 
       <div class="form-group">
@@ -150,9 +149,12 @@
       </div>
 
       <div class="divider"></div>
-      <div class="footer-actions">
+      <div class="footer-actions-split">
         <button type="button" id="btn-back-step1" class="btn-link">
-          ← Volver a agregar o quitar nombres
+          ← Editar nombres de este sorteo
+        </button>
+        <button type="button" id="btn-create-another-draw" class="btn-link">
+          ➕ Crear otro sorteo distinto
         </button>
       </div>
     </section>

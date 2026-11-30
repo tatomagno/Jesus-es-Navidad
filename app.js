@@ -1,12 +1,9 @@
 /**
  * Sorteo Papá Noel Invisible - "¡Navidad es Jesús!"
- * Conectado a GitHub Pages + Supabase con soporte para múltiples grupos (Grandes, Jóvenes, etc.)
+ * Conectado a GitHub Pages + Supabase.
  *
- * Flujo por cada grupo:
- * 1. El organizador elige la pestaña del grupo (ej: "🎄 Grandes" o "🌟 Jóvenes") y carga SOLO los nombres.
- * 2. Cada invitado entra al link de su grupo, toca su nombre y completa sus talles, preferencias de regalo y su clave.
- * 3. Cuando todos los de ese grupo completaron sus preferencias, se hace el sorteo de ese grupo en Supabase
- *    y a cada uno le aparece quién le tocó junto con los talles y preferencias que esa persona pidió.
+ * Cada sorteo genera su propio enlace independiente (?sorteo=...) que muestra
+ * ÚNICAMENTE los participantes de ese sorteo, sin mezclar ni mostrar otros sorteos.
  */
 
 (function () {
@@ -19,21 +16,14 @@
   const DEFAULT_SUPABASE_ANON_KEY = "sb_publishable_IIbEMp2wh_Gv2EQ_jmDchw_SMqyyI61";
   const DEFAULT_PUBLIC_URL = "https://tatomagno.github.io/Jesus-es-Navidad/";
 
-  // Grupos predeterminados (y se pueden crear más con el botón "+ Nuevo Grupo")
-  const DEFAULT_GROUPS = [
-    { id: "grandes", label: "🎄 Grandes" },
-    { id: "jovenes", label: "🌟 Jóvenes" },
-  ];
-
-  const STORAGE_GROUPS_LIST = "sorteo_navidad_groups_v5";
   const STORAGE_SB_URL = "sorteo_sb_url";
   const STORAGE_SB_KEY = "sorteo_sb_key";
   const SECRET_KEY = "NavidadEsJesus2026";
   const AVATARS = ["🎅", "🤶", "🎄", "⛄", "🦌", "🌟", "🔔", "🎁", "🕯️", "👼"];
 
-  let availableGroups = [...DEFAULT_GROUPS];
   let roomState = {
-    roomId: "grandes",
+    roomId: "",
+    title: "",
     stage: 1,
     guests: [],
     draw: null,
@@ -46,18 +36,14 @@
   let pollTimer = null;
 
   // --- Referencias del DOM ---
-  const groupsTabsContainer = document.getElementById("groups-tabs-container");
-  const newGroupModal = document.getElementById("new-group-modal");
-  const newGroupNameInput = document.getElementById("new-group-name-input");
-  const btnNewGroupCancel = document.getElementById("btn-new-group-cancel");
-  const btnNewGroupCreate = document.getElementById("btn-new-group-create");
-
+  const activeDrawSubtitle = document.getElementById("active-draw-subtitle");
   const viewStep1 = document.getElementById("view-step1-names");
   const viewStep2 = document.getElementById("view-step2-preferences");
   const viewStep3 = document.getElementById("view-step3-draw-done");
   const viewEnvelope = document.getElementById("view-envelope");
 
   // Etapa 1
+  const inputDrawTitle = document.getElementById("input-draw-title");
   const inputGuestName = document.getElementById("input-guest-name");
   const btnAddName = document.getElementById("btn-add-name");
   const namesCountBadge = document.getElementById("names-count-badge");
@@ -78,6 +64,7 @@
   const drawReadyHint = document.getElementById("draw-ready-hint");
   const btnExecuteDraw = document.getElementById("btn-execute-draw");
   const btnBackStep1 = document.getElementById("btn-back-step1");
+  const btnCreateAnotherDraw = document.getElementById("btn-create-another-draw");
 
   // Modal de Preferencias del Invitado
   const prefModal = document.getElementById("pref-modal");
@@ -124,10 +111,10 @@
   const toastEl = document.getElementById("toast");
 
   // =========================================================================
-  // 1. GESTIÓN DE GRUPOS (GRANDES, JÓVENES, Y NUEVOS GRUPOS)
+  // 1. UTILIDADES DE IDENTIFICADOR DE SORTEO
   // =========================================================================
-  function slugifyGroupId(name) {
-    return name
+  function slugifyDrawId(name) {
+    return (name || "")
       .toLowerCase()
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
@@ -135,158 +122,23 @@
       .replace(/^-+|-+$/g, "");
   }
 
-  function formatGroupLabel(groupId) {
-    const found = availableGroups.find((g) => g.id === groupId);
-    if (found) return found.label;
-    const cap = groupId.charAt(0).toUpperCase() + groupId.slice(1).replace(/-/g, " ");
-    return `🎁 ${cap}`;
+  function formatPrettyTitleFromId(roomId) {
+    if (!roomId) return "Sorteo de Navidad";
+    return roomId
+      .split("-")
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(" ");
   }
 
-  function getCurrentGroupTitle() {
-    return formatGroupLabel(roomState.roomId).replace(/^[^\wÁÉÍÓÚáéíóúÑñ]+\s*/, "");
-  }
-
-  function loadSavedGroupsList() {
-    try {
-      const raw = localStorage.getItem(STORAGE_GROUPS_LIST);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          availableGroups = [...DEFAULT_GROUPS];
-          parsed.forEach((g) => {
-            if (g && g.id && !availableGroups.some((x) => x.id === g.id)) {
-              availableGroups.push(g);
-            }
-          });
-        }
-      }
-    } catch (_) {}
-  }
-
-  function saveGroupsList() {
-    try {
-      localStorage.setItem(STORAGE_GROUPS_LIST, JSON.stringify(availableGroups));
-    } catch (_) {}
-  }
-
-  function ensureGroupExistsInTabs(groupId, customLabel) {
-    if (!groupId) return;
-    if (!availableGroups.some((g) => g.id === groupId)) {
-      const cap =
-        customLabel ||
-        `🎁 ${groupId.charAt(0).toUpperCase() + groupId.slice(1).replace(/-/g, " ")}`;
-      availableGroups.push({ id: groupId, label: cap });
-      saveGroupsList();
+  function updateSubtitleDisplay() {
+    if (!activeDrawSubtitle) return;
+    if (roomState.title) {
+      activeDrawSubtitle.textContent = `🎄 Sorteo: ${roomState.title}`;
+    } else if (roomState.roomId) {
+      activeDrawSubtitle.textContent = `🎄 Sorteo: ${formatPrettyTitleFromId(roomState.roomId)}`;
+    } else {
+      activeDrawSubtitle.textContent = "Sorteo sorpresa de regalos navideños";
     }
-  }
-
-  function renderGroupTabs() {
-    if (!groupsTabsContainer) return;
-    groupsTabsContainer.innerHTML = "";
-
-    availableGroups.forEach((grp) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = `group-tab-btn ${roomState.roomId === grp.id ? "active" : ""}`;
-      btn.textContent = grp.label;
-      btn.addEventListener("click", () => switchActiveGroup(grp.id));
-      groupsTabsContainer.appendChild(btn);
-    });
-
-    const btnAddGroup = document.createElement("button");
-    btnAddGroup.type = "button";
-    btnAddGroup.className = "group-tab-btn group-tab-add";
-    btnAddGroup.textContent = "+ Nuevo Grupo";
-    btnAddGroup.title = "Crear otro sorteo independiente";
-    btnAddGroup.addEventListener("click", () => {
-      newGroupNameInput.value = "";
-      newGroupModal.classList.remove("hidden");
-      setTimeout(() => newGroupNameInput.focus(), 80);
-    });
-    groupsTabsContainer.appendChild(btnAddGroup);
-  }
-
-  async function switchActiveGroup(newGroupId) {
-    if (!newGroupId) return;
-    ensureGroupExistsInTabs(newGroupId);
-
-    roomState = {
-      roomId: newGroupId,
-      stage: 1,
-      guests: [],
-      draw: null,
-    };
-
-    // Actualizar URL con ?grupo=... para que quede claro en qué grupo estás
-    window.history.replaceState({}, "", `?grupo=${encodeURIComponent(newGroupId)}`);
-    renderGroupTabs();
-
-    // Buscar primero en Supabase si este grupo ya tiene invitados cargados
-    const { enabled } = getSupabaseConfig();
-    if (enabled) {
-      const loadedFromSb = await syncFromSupabase();
-      if (loadedFromSb) {
-        if (roomState.stage === 3 && roomState.draw) {
-          renderStep3Results();
-          showOnlyView(viewStep3);
-        } else {
-          roomState.stage = 2;
-          renderStep2Preferences();
-          showOnlyView(viewStep2);
-        }
-        return;
-      }
-    }
-
-    // Si en Supabase todavía no hay nadie en este grupo, fijarse si había borrador local
-    const localSaved = loadLocalRoom(newGroupId);
-    if (localSaved && Array.isArray(localSaved.guests) && localSaved.guests.length > 0) {
-      roomState = localSaved;
-      if (roomState.stage === 3 && roomState.draw) {
-        renderStep3Results();
-        showOnlyView(viewStep3);
-        return;
-      }
-      if (roomState.stage === 2) {
-        renderStep2Preferences();
-        showOnlyView(viewStep2);
-        return;
-      }
-    }
-
-    // Si el grupo está vacío, mostrar Paso 1 para cargar los nombres de este grupo
-    renderNamesChips();
-    showOnlyView(viewStep1);
-  }
-
-  if (btnNewGroupCancel) {
-    btnNewGroupCancel.addEventListener("click", () => {
-      newGroupModal.classList.add("hidden");
-    });
-  }
-
-  async function handleCreateNewGroup() {
-    const rawName = cleanText(newGroupNameInput.value);
-    if (!rawName) return;
-    const slug = slugifyGroupId(rawName);
-    if (!slug) return;
-
-    ensureGroupExistsInTabs(slug, `🎁 ${rawName}`);
-    newGroupModal.classList.add("hidden");
-    await switchActiveGroup(slug);
-    showToast(`🎄 Grupo "${rawName}" seleccionado`);
-  }
-
-  if (btnNewGroupCreate) {
-    btnNewGroupCreate.addEventListener("click", handleCreateNewGroup);
-  }
-  if (newGroupNameInput) {
-    newGroupNameInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        handleCreateNewGroup();
-      }
-    });
   }
 
   // =========================================================================
@@ -317,30 +169,9 @@
     };
   }
 
-  async function sbDiscoverExistingGroups() {
-    const { url, key, enabled } = getSupabaseConfig();
-    if (!enabled) return;
-    try {
-      const res = await fetch(`${url}/rest/v1/participantes_sorteo?select=sala_id`, {
-        method: "GET",
-        headers: sbHeaders(key),
-      });
-      if (!res.ok) return;
-      const rows = await res.json();
-      if (Array.isArray(rows)) {
-        rows.forEach((r) => {
-          if (r && r.sala_id) {
-            ensureGroupExistsInTabs(r.sala_id);
-          }
-        });
-        renderGroupTabs();
-      }
-    } catch (_) {}
-  }
-
   async function sbFetchGuests(salaId) {
     const { url, key, enabled } = getSupabaseConfig();
-    if (!enabled) return null;
+    if (!enabled || !salaId) return null;
 
     const endpoint = `${url}/rest/v1/participantes_sorteo?sala_id=eq.${encodeURIComponent(
       salaId
@@ -355,7 +186,7 @@
 
   async function sbUpsertGuestsNames(salaId, guestsArray) {
     const { url, key, enabled } = getSupabaseConfig();
-    if (!enabled) return false;
+    if (!enabled || !salaId) return false;
 
     const rows = guestsArray.map((g) => ({
       sala_id: salaId,
@@ -380,7 +211,7 @@
 
   async function sbUpdateGuestPreference(salaId, guest) {
     const { url, key, enabled } = getSupabaseConfig();
-    if (!enabled) return false;
+    if (!enabled || !salaId) return false;
 
     const endpoint = `${url}/rest/v1/participantes_sorteo?sala_id=eq.${encodeURIComponent(
       salaId
@@ -400,7 +231,7 @@
 
   async function sbSaveDrawAssignments(salaId, pairsArray) {
     const { url, key, enabled } = getSupabaseConfig();
-    if (!enabled) return false;
+    if (!enabled || !salaId) return false;
 
     for (const pair of pairsArray) {
       const endpoint = `${url}/rest/v1/participantes_sorteo?sala_id=eq.${encodeURIComponent(
@@ -417,7 +248,7 @@
 
   async function sbDeleteGuest(salaId, guestName) {
     const { url, key, enabled } = getSupabaseConfig();
-    if (!enabled) return false;
+    if (!enabled || !salaId) return false;
 
     const endpoint = `${url}/rest/v1/participantes_sorteo?sala_id=eq.${encodeURIComponent(
       salaId
@@ -431,7 +262,7 @@
 
   async function sbClearAssignments(salaId) {
     const { url, key, enabled } = getSupabaseConfig();
-    if (!enabled) return false;
+    if (!enabled || !salaId) return false;
 
     const endpoint = `${url}/rest/v1/participantes_sorteo?sala_id=eq.${encodeURIComponent(
       salaId
@@ -446,7 +277,7 @@
 
   async function sbDeleteRoom(salaId) {
     const { url, key, enabled } = getSupabaseConfig();
-    if (!enabled) return false;
+    if (!enabled || !salaId) return false;
 
     const endpoint = `${url}/rest/v1/participantes_sorteo?sala_id=eq.${encodeURIComponent(
       salaId
@@ -460,14 +291,14 @@
 
   async function syncFromSupabase() {
     const { enabled } = getSupabaseConfig();
-    if (!enabled) return false;
+    if (!enabled || !roomState.roomId) return false;
 
     try {
       const rows = await sbFetchGuests(roomState.roomId);
       if (!rows || rows.length === 0) return false;
 
       if (syncBadge) {
-        syncBadge.textContent = "⚡ Supabase Conectado";
+        syncBadge.textContent = "🟢 Sincronizado";
       }
 
       roomState.guests = rows.map((r) => ({
@@ -516,8 +347,7 @@
     if (!enabled) return;
 
     pollTimer = setInterval(async () => {
-      // No interrumpir si está en Paso 1 cargando nombres o viendo un sobre abierto
-      if (roomState.stage === 1 || !viewEnvelope.classList.contains("hidden")) {
+      if (!roomState.roomId || roomState.stage === 1 || !viewEnvelope.classList.contains("hidden")) {
         return;
       }
       const prevStage = roomState.stage;
@@ -539,48 +369,6 @@
   // =========================================================================
   // 3. CODIFICACIÓN Y UTILIDADES
   // =========================================================================
-  function encodePayload(obj) {
-    const jsonStr = JSON.stringify(obj);
-    const utf8Bytes = new TextEncoder().encode(jsonStr);
-    const keyBytes = new TextEncoder().encode(SECRET_KEY);
-    const xored = new Uint8Array(utf8Bytes.length);
-
-    for (let i = 0; i < utf8Bytes.length; i++) {
-      xored[i] = utf8Bytes[i] ^ keyBytes[i % keyBytes.length];
-    }
-
-    let binary = "";
-    for (let i = 0; i < xored.length; i++) {
-      binary += String.fromCharCode(xored[i]);
-    }
-    return btoa(binary)
-      .replace(/\+/g, "-")
-      .replace(/\//g, "_")
-      .replace(/=+$/, "");
-  }
-
-  function decodePayload(token) {
-    try {
-      let base64 = token.replace(/-/g, "+").replace(/_/g, "/");
-      while (base64.length % 4 !== 0) {
-        base64 += "=";
-      }
-      const binary = atob(base64);
-      const xored = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i++) {
-        xored[i] = binary.charCodeAt(i);
-      }
-      const keyBytes = new TextEncoder().encode(SECRET_KEY);
-      const utf8Bytes = new Uint8Array(xored.length);
-      for (let i = 0; i < xored.length; i++) {
-        utf8Bytes[i] = xored[i] ^ keyBytes[i % keyBytes.length];
-      }
-      return JSON.parse(new TextDecoder().decode(utf8Bytes));
-    } catch (_) {
-      return null;
-    }
-  }
-
   function cleanText(str) {
     return (str || "").trim().replace(/\s+/g, " ");
   }
@@ -590,6 +378,7 @@
       v.classList.add("hidden")
     );
     view.classList.remove("hidden");
+    updateSubtitleDisplay();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -601,18 +390,10 @@
   }
 
   function saveLocalRoom() {
+    if (!roomState.roomId) return;
     try {
-      localStorage.setItem(`room_v5_${roomState.roomId}`, JSON.stringify(roomState));
+      localStorage.setItem(`room_v6_${roomState.roomId}`, JSON.stringify(roomState));
     } catch (_) {}
-  }
-
-  function loadLocalRoom(groupId) {
-    try {
-      const saved = localStorage.getItem(`room_v5_${groupId}`);
-      return saved ? JSON.parse(saved) : null;
-    } catch (_) {
-      return null;
-    }
   }
 
   function buildWhatsAppHref(text) {
@@ -620,7 +401,7 @@
   }
 
   // =========================================================================
-  // 4. ETAPA 1: CARGAR SOLO LOS NOMBRES DEL GRUPO SELECCIONADO
+  // 4. ETAPA 1: CREAR UN SORTEO INDEPENDIENTE
   // =========================================================================
   function showStep1Error(msg) {
     if (!msg) {
@@ -635,11 +416,9 @@
   function renderNamesChips() {
     namesChipsUl.innerHTML = "";
     const count = roomState.guests.length;
-    const grpTitle = getCurrentGroupTitle();
-    namesCountBadge.textContent = `${count} en ${grpTitle}`;
+    namesCountBadge.textContent = `${count} ${count === 1 ? "anotado" : "anotados"}`;
 
     if (count === 0) {
-      emptyNamesHint.textContent = `Todavía no agregaste nombres en el grupo "${grpTitle}". Cargá al menos 3 invitados para empezar.`;
       emptyNamesHint.classList.remove("hidden");
       return;
     }
@@ -661,7 +440,7 @@
         const removed = roomState.guests.splice(idx, 1)[0];
         saveLocalRoom();
         renderNamesChips();
-        if (removed && removed.name) {
+        if (removed && removed.name && roomState.roomId) {
           await sbDeleteGuest(roomState.roomId, removed.name);
         }
       });
@@ -680,7 +459,7 @@
       (g) => g.name.toLowerCase() === name.toLowerCase()
     );
     if (exists) {
-      showStep1Error(`"${name}" ya está en el grupo ${getCurrentGroupTitle()}.`);
+      showStep1Error(`"${name}" ya está en la lista de este sorteo.`);
       return false;
     }
 
@@ -694,7 +473,6 @@
     });
 
     inputGuestName.value = "";
-    saveLocalRoom();
     renderNamesChips();
     inputGuestName.focus();
     return true;
@@ -713,16 +491,32 @@
       if (!addGuestNameOnly()) return;
     }
 
+    const rawTitle = cleanText(inputDrawTitle ? inputDrawTitle.value : "");
+    if (!rawTitle && !roomState.roomId) {
+      showStep1Error("Ponele un nombre a este sorteo arriba (ej: Grandes o Jóvenes) para generar su enlace exclusivo.");
+      if (inputDrawTitle) inputDrawTitle.focus();
+      return;
+    }
+
     if (roomState.guests.length < 3) {
-      showStep1Error(
-        `Cargá al menos 3 invitados en el grupo "${getCurrentGroupTitle()}" para armar el sorteo.`
-      );
+      showStep1Error("Cargá al menos 3 invitados para poder armar el sorteo.");
       return;
     }
 
     showStep1Error("");
+    if (rawTitle) {
+      roomState.title = rawTitle;
+      roomState.roomId = slugifyDrawId(rawTitle);
+    }
+    if (!roomState.roomId) {
+      roomState.roomId = "sorteo-" + Date.now().toString(36);
+    }
+
     roomState.stage = 2;
     saveLocalRoom();
+
+    // Actualizar la URL del navegador con el enlace exclusivo de este sorteo
+    window.history.replaceState({}, "", `?sorteo=${encodeURIComponent(roomState.roomId)}`);
 
     const { enabled } = getSupabaseConfig();
     if (enabled) {
@@ -751,9 +545,13 @@
     return window.location.href.split("?")[0].split("#")[0];
   }
 
-  function getRoomShareUrl() {
+  function getExclusiveDrawUrl() {
     const base = getBaseUrl();
-    return `${base}?grupo=${encodeURIComponent(roomState.roomId)}`;
+    return `${base}?sorteo=${encodeURIComponent(roomState.roomId)}`;
+  }
+
+  function getDrawTitleText() {
+    return roomState.title || formatPrettyTitleFromId(roomState.roomId);
   }
 
   function renderStep2Preferences() {
@@ -765,31 +563,33 @@
       }
     }
 
-    const grpTitle = getCurrentGroupTitle();
     const total = roomState.guests.length;
     const completed = roomState.guests.filter((g) => g.done).length;
     const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
 
-    progressStatusText.textContent = `Grupo ${grpTitle}: ${completed} de ${total} completaron sus preferencias`;
+    progressStatusText.textContent = `${completed} de ${total} invitados completaron sus preferencias`;
     progressBarFill.style.width = `${pct}%`;
 
     if (completed === total && total >= 3) {
-      drawReadyHint.innerHTML = `🎉 <strong>¡Ya completaron todos en el grupo ${grpTitle}!</strong> Ya podés tocar el botón para hacer el sorteo de este grupo:`;
+      drawReadyHint.innerHTML =
+        "🎉 <strong>¡Ya completaron todos sus preferencias!</strong> Ya podés tocar el botón para hacer el sorteo:";
     } else {
-      drawReadyHint.textContent = `A medida que cada invitado de "${grpTitle}" toca su nombre y guarda lo que quiere, se pone en verde ✅. Cuando estén todos, tocá para sortear:`;
+      drawReadyHint.textContent =
+        "A medida que cada uno toca su nombre y guarda lo que quiere, se pone en verde ✅. Cuando estén todos, tocá para sortear:";
     }
 
-    const roomUrl = getRoomShareUrl();
+    const drawUrl = getExclusiveDrawUrl();
+    const titleStr = getDrawTitleText();
     const waInviteText =
-      `*¡Navidad es Jesús! - Papá Noel Invisible (Grupo ${grpTitle})*\n\n` +
-      `¡Hola! Entrá a este enlace del grupo *${grpTitle}*, *tocá tu nombre* y anotá tus talles y qué te gustaría que te regalen.\n` +
+      `*¡Navidad es Jesús! - Papá Noel Invisible (${titleStr})*\n\n` +
+      `¡Hola! Entrá a este enlace, *tocá tu nombre* y anotá tus talles y qué te gustaría que te regalen.\n` +
       `Cuando todos terminemos de anotar nuestras preferencias, se hace el sorteo:\n\n` +
-      `${roomUrl}`;
+      `${drawUrl}`;
 
     btnWaInviteRoom.href = buildWhatsAppHref(waInviteText);
     btnCopyRoomLink.onclick = () => {
-      navigator.clipboard.writeText(roomUrl);
-      showToast(`✅ ¡Enlace del grupo ${grpTitle} copiado!`);
+      navigator.clipboard.writeText(drawUrl);
+      showToast("✅ ¡Enlace exclusivo de este sorteo copiado!");
     };
 
     guestsPrefGrid.innerHTML = "";
@@ -881,14 +681,34 @@
   }
 
   btnBackStep1.addEventListener("click", () => {
+    if (inputDrawTitle) {
+      inputDrawTitle.value = roomState.title || formatPrettyTitleFromId(roomState.roomId);
+    }
     roomState.stage = 1;
     saveLocalRoom();
     renderNamesChips();
     showOnlyView(viewStep1);
   });
 
+  if (btnCreateAnotherDraw) {
+    btnCreateAnotherDraw.addEventListener("click", () => {
+      roomState = {
+        roomId: "",
+        title: "",
+        stage: 1,
+        guests: [],
+        draw: null,
+      };
+      if (inputDrawTitle) inputDrawTitle.value = "";
+      window.history.pushState({}, "", window.location.pathname);
+      renderNamesChips();
+      showOnlyView(viewStep1);
+      if (inputDrawTitle) inputDrawTitle.focus();
+    });
+  }
+
   // =========================================================================
-  // 6. HACER EL SORTEO DEL GRUPO ACTUAL
+  // 6. HACER EL SORTEO
   // =========================================================================
   function cryptoRandomInt(max) {
     if (window.crypto && window.crypto.getRandomValues) {
@@ -948,8 +768,8 @@
     guestsResultGrid.innerHTML = "";
     indWhatsappUl.innerHTML = "";
 
-    const grpTitle = getCurrentGroupTitle();
-    const fullGroupResultsUrl = getRoomShareUrl();
+    const titleStr = getDrawTitleText();
+    const fullGroupResultsUrl = getExclusiveDrawUrl();
 
     roomState.draw.forEach((item, idx) => {
       const btn = document.createElement("button");
@@ -983,8 +803,8 @@
       spanName.textContent = item.g;
 
       const waSingleText =
-        `*¡Navidad es Jesús! - Papá Noel Invisible (Grupo ${grpTitle})*\n\n` +
-        `¡Hola *${item.g}*! Ya se hizo el sorteo del grupo *${grpTitle}*. Entrá a este enlace, tocá tu nombre y descubrí quién te tocó junto con sus talles y lo que pidió de regalo:\n\n` +
+        `*¡Navidad es Jesús! - Papá Noel Invisible (${titleStr})*\n\n` +
+        `¡Hola *${item.g}*! Ya se hizo el sorteo. Entrá a este enlace, tocá tu nombre y descubrí quién te tocó junto con sus talles y lo que pidió de regalo:\n\n` +
         `${fullGroupResultsUrl}`;
 
       const aWa = document.createElement("a");
@@ -1000,7 +820,7 @@
     });
 
     const groupWaMsg =
-      `*¡Navidad es Jesús! - ¡Ya está el Sorteo del Grupo ${grpTitle}!*\n\n` +
+      `*¡Navidad es Jesús! - ¡Ya está el Sorteo (${titleStr})!*\n\n` +
       `Ya están cargadas las preferencias de todos y se realizó el sorteo.\n` +
       `Entrá al enlace, tocá *tu nombre* y descubrí quién te tocó junto con sus talles y lo que le gustaría recibir:\n\n` +
       `${fullGroupResultsUrl}`;
@@ -1008,7 +828,7 @@
     btnWaResultsGroup.href = buildWhatsAppHref(groupWaMsg);
     btnCopyResultsGroup.onclick = () => {
       navigator.clipboard.writeText(fullGroupResultsUrl);
-      showToast(`✅ ¡Enlace de resultados (${grpTitle}) copiado!`);
+      showToast("✅ ¡Enlace de resultados copiado!");
     };
   }
 
@@ -1098,7 +918,7 @@
 
   btnBackToStep2.addEventListener("click", async () => {
     const { enabled } = getSupabaseConfig();
-    if (enabled) {
+    if (enabled && roomState.roomId) {
       await sbClearAssignments(roomState.roomId);
     }
     roomState.draw = null;
@@ -1109,21 +929,18 @@
   });
 
   btnResetEverything.addEventListener("click", async () => {
-    const grpTitle = getCurrentGroupTitle();
-    const { enabled } = getSupabaseConfig();
-    if (enabled) {
-      await sbDeleteRoom(roomState.roomId);
-    }
     roomState = {
-      roomId: roomState.roomId,
+      roomId: "",
+      title: "",
       stage: 1,
       guests: [],
       draw: null,
     };
-    saveLocalRoom();
+    if (inputDrawTitle) inputDrawTitle.value = "";
+    window.history.pushState({}, "", window.location.pathname);
     renderNamesChips();
     showOnlyView(viewStep1);
-    showToast(`🔄 Sorteo del grupo "${grpTitle}" reiniciado`);
+    showToast("🔄 Listo para armar otro sorteo nuevo");
   });
 
   // =========================================================================
@@ -1132,7 +949,7 @@
   btnDownloadCard.addEventListener("click", () => {
     if (!activeEnvelopeItem) return;
     const { g, r, rs, rw } = activeEnvelopeItem;
-    const grpTitle = getCurrentGroupTitle();
+    const titleStr = getDrawTitleText();
     const heroImg = document.getElementById("hero-img");
 
     const buildAndDownload = (includePhoto) => {
@@ -1172,7 +989,7 @@
       ctx.textAlign = "center";
       ctx.fillStyle = "#fde68a";
       ctx.font = "bold 32px 'Plus Jakarta Sans', sans-serif";
-      ctx.fillText(`¡Navidad es Jesús! (${grpTitle})`, canvas.width / 2, 535);
+      ctx.fillText(`¡Navidad es Jesús! (${titleStr})`, canvas.width / 2, 535);
 
       ctx.fillStyle = "#cbd5e1";
       ctx.font = "26px 'Plus Jakarta Sans', sans-serif";
@@ -1222,7 +1039,7 @@
       ctx.fillText("🤫 ¡Guardá el secreto hasta Navidad!", canvas.width / 2, 1055);
 
       const link = document.createElement("a");
-      link.download = `Papa-Noel-${grpTitle}-${g}.png`;
+      link.download = `Papa-Noel-${g}.png`;
       try {
         link.href = canvas.toDataURL("image/png");
         link.click();
@@ -1328,20 +1145,34 @@
   // =========================================================================
   async function initApp() {
     initSnowAnimation();
-    loadSavedGroupsList();
 
     const params = new URLSearchParams(window.location.search);
-    const paramGroup = params.get("grupo");
-    const initialGroup = paramGroup ? slugifyGroupId(paramGroup) : "grandes";
+    const paramSorteo = params.get("sorteo") || params.get("grupo");
 
-    ensureGroupExistsInTabs(initialGroup);
-    renderGroupTabs();
+    if (paramSorteo) {
+      const cleanId = slugifyDrawId(paramSorteo);
+      roomState.roomId = cleanId;
+      roomState.title = formatPrettyTitleFromId(cleanId);
 
-    // Descubrir en segundo plano si se crearon otros grupos en Supabase
-    sbDiscoverExistingGroups();
+      const loaded = await syncFromSupabase();
+      startSupabasePolling();
 
-    startSupabasePolling();
-    await switchActiveGroup(initialGroup);
+      if (loaded) {
+        if (roomState.stage === 3 && roomState.draw) {
+          renderStep3Results();
+          showOnlyView(viewStep3);
+        } else {
+          roomState.stage = 2;
+          renderStep2Preferences();
+          showOnlyView(viewStep2);
+        }
+        return;
+      }
+    }
+
+    // Si entra sin ?sorteo=... (modo organizador para crear un nuevo sorteo)
+    renderNamesChips();
+    showOnlyView(viewStep1);
   }
 
   initApp();
