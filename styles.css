@@ -136,6 +136,74 @@ body {
   opacity: 0.92;
 }
 
+/* Selector de Grupos (Grandes, Jóvenes, etc.) */
+.groups-switcher-box {
+  margin-top: 1rem;
+  background: rgba(11, 15, 41, 0.72);
+  border: 1.5px solid rgba(251, 191, 36, 0.45);
+  border-radius: 16px;
+  padding: 0.65rem 0.75rem;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+}
+
+.groups-switcher-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--gold-light);
+  margin-bottom: 0.45rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.groups-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.45rem;
+}
+
+.group-tab-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1.5px solid rgba(255, 255, 255, 0.18);
+  color: var(--text-muted);
+  font-family: inherit;
+  font-weight: 700;
+  font-size: 0.88rem;
+  padding: 0.5rem 0.95rem;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.18s ease;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.group-tab-btn:hover {
+  background: rgba(251, 191, 36, 0.18);
+  color: #fff;
+  border-color: rgba(251, 191, 36, 0.5);
+}
+
+.group-tab-btn.active {
+  background: linear-gradient(135deg, #fde68a 0%, #f59e0b 70%, #d97706 100%);
+  color: #1e1b4b;
+  border-color: #fff;
+  box-shadow: 0 4px 14px rgba(245, 158, 11, 0.45);
+  transform: scale(1.03);
+}
+
+.group-tab-add {
+  background: rgba(220, 38, 38, 0.22);
+  border: 1.5px dashed rgba(253, 230, 138, 0.55);
+  color: var(--gold-light);
+  font-size: 0.82rem;
+  padding: 0.45rem 0.8rem;
+}
+
+.group-tab-add:hover {
+  background: rgba(220, 38, 38, 0.4);
+}
+
 /* Panel principal */
 .card-panel {
   background: var(--bg-card);

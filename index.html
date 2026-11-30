@@ -28,6 +28,12 @@
       </div>
       <h1 class="app-title">¡Navidad es Jesús!</h1>
       <p class="app-subtitle">Sorteo sorpresa de regalos navideños</p>
+
+      <!-- Selector de Grupo / Sorteo (Grandes, Jóvenes, o crear más) -->
+      <div class="groups-switcher-box">
+        <div class="groups-switcher-label">🎄 Elegí el Grupo del Sorteo:</div>
+        <div id="groups-tabs-container" class="groups-tabs"></div>
+      </div>
     </header>
 
     <!-- =========================================================
@@ -319,6 +325,22 @@
       <div class="modal-buttons">
         <button type="button" id="btn-unlock-cancel" class="btn btn-secondary">Volver</button>
         <button type="button" id="btn-unlock-confirm" class="btn btn-primary">🎁 Ver quién me tocó</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL PARA CREAR UN NUEVO GRUPO DE SORTEO
+       ========================================================= -->
+  <div id="new-group-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-icon">🎄</div>
+      <h3>Crear Nuevo Grupo</h3>
+      <p class="modal-text">Escribí el nombre del nuevo grupo para armar otro sorteo independiente (ej: Amigos, Trabajo, Niños):</p>
+      <input type="text" id="new-group-name-input" class="text-input" placeholder="Ej: Amigos" maxlength="30" autocomplete="off" />
+      <div class="modal-buttons mt-2">
+        <button type="button" id="btn-new-group-cancel" class="btn btn-secondary">Cancelar</button>
+        <button type="button" id="btn-new-group-create" class="btn btn-gold">➕ Crear Grupo</button>
       </div>
     </div>
   </div>
