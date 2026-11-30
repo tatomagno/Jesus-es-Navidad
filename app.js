@@ -16,7 +16,7 @@
   // CONFIGURACIÓN DE SUPABASE Y GITHUB PAGES
   // =========================================================================
   const DEFAULT_SUPABASE_URL = "https://zadyenitiqjrlzgnqbhq.supabase.co";
-  const DEFAULT_SUPABASE_ANON_KEY = ""; // Pegar acá la anon public key (eyJ... o sb_publishable_...)
+  const DEFAULT_SUPABASE_ANON_KEY = "sb_publishable_IIbEMp2wh_Gv2EQ_jmDchw_SMqyyI61";
   const DEFAULT_PUBLIC_URL = "https://tatomagno.github.io/Jesus-es-Navidad/";
   const DEFAULT_SALA_ID = "navidad-2026";
 
@@ -214,6 +214,35 @@
       });
     }
     return true;
+  }
+
+  async function sbDeleteGuest(salaId, guestName) {
+    const { url, key, enabled } = getSupabaseConfig();
+    if (!enabled) return false;
+
+    const endpoint = `${url}/rest/v1/participantes_sorteo?sala_id=eq.${encodeURIComponent(
+      salaId
+    )}&nombre=eq.${encodeURIComponent(guestName)}`;
+    const res = await fetch(endpoint, {
+      method: "DELETE",
+      headers: sbHeaders(key),
+    });
+    return res.ok;
+  }
+
+  async function sbClearAssignments(salaId) {
+    const { url, key, enabled } = getSupabaseConfig();
+    if (!enabled) return false;
+
+    const endpoint = `${url}/rest/v1/participantes_sorteo?sala_id=eq.${encodeURIComponent(
+      salaId
+    )}`;
+    const res = await fetch(endpoint, {
+      method: "PATCH",
+      headers: sbHeaders(key),
+      body: JSON.stringify({ asignado_a: "" }),
+    });
+    return res.ok;
   }
 
   async function sbDeleteRoom(salaId) {
@@ -423,10 +452,13 @@
       btnDel.className = "chip-remove";
       btnDel.title = `Quitar a ${g.name}`;
       btnDel.textContent = "✕";
-      btnDel.addEventListener("click", () => {
-        roomState.guests.splice(idx, 1);
+      btnDel.addEventListener("click", async () => {
+        const removed = roomState.guests.splice(idx, 1)[0];
         saveLocalRoom();
         renderNamesChips();
+        if (removed && removed.name) {
+          await sbDeleteGuest(roomState.roomId || DEFAULT_SALA_ID, removed.name);
+        }
       });
 
       li.appendChild(span);
@@ -675,6 +707,10 @@
   }
 
   btnExecuteDraw.addEventListener("click", async () => {
+    const { enabled } = getSupabaseConfig();
+    if (enabled) {
+      await syncFromSupabase();
+    }
     if (roomState.guests.length < 3) return;
 
     const shuffled = [...roomState.guests];
@@ -890,7 +926,12 @@
     showOnlyView(viewStep3);
   });
 
-  btnBackToStep2.addEventListener("click", () => {
+  btnBackToStep2.addEventListener("click", async () => {
+    const { enabled } = getSupabaseConfig();
+    if (enabled) {
+      await sbClearAssignments(roomState.roomId || DEFAULT_SALA_ID);
+    }
+    roomState.draw = null;
     roomState.stage = 2;
     saveLocalRoom();
     renderStep2Preferences();
