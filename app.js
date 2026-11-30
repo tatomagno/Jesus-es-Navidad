@@ -738,7 +738,6 @@
     roomState.stage = 3;
     saveLocalRoom();
 
-    const { enabled } = getSupabaseConfig();
     if (enabled) {
       await sbSaveDrawAssignments(roomState.roomId, pairs);
     }
